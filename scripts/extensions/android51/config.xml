@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension>
+    <information>
+        <name>Android 5.1 PoC</name>
+        <version>0.1</version>
+        <author>Kindle PW5 AOSP 5.1 PoC</author>
+        <id>android51</id>
+    </information>
+    <menus>
+        <menu type="json" dynamic="true">menu.json</menu>
+    </menus>
+</extension>
