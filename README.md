@@ -18,11 +18,11 @@ Made for and tested only on **firmware 5.18.1**, kernel `4.9.77-lab126`. The two
 
 You need a jailbreak and `sh_integration` (runs `.sh` files from the library), about 1.6 GB free, and preferably SSH.
 
-1. Get `android51-pw5.ext3`: build it (below), or unpack it from a release if there is one.
-2. Copy everything in `dist/` except `documents/` and `extensions/` to `/mnt/us/android/`.
-3. Copy `dist/documents/Android.sh` to `/mnt/us/documents/`.
-4. Optional KUAL menu: copy `dist/extensions/android51/` to `/mnt/us/extensions/`.
-5. Tap **Android 5.1** in the library.
+**From a release:** unzip it and copy `android/` and `documents/` into the Kindle's main folder (`/mnt/us`), merging with what is there. `extensions/` is an optional KUAL menu.
+
+**From your own build:** copy everything in `dist/` except `documents/` and `extensions/` to `/mnt/us/android/`, then `dist/documents/Android.sh` to `/mnt/us/documents/`.
+
+Eject the Kindle, then tap **Android 5.1** in the library.
 
 The first start takes a few minutes and creates a 1 GB swap file.
 
