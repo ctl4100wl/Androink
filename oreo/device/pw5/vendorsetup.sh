@@ -1,0 +1,1 @@
+add_lunch_combo pw5_go-userdebug

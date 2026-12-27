@@ -1,0 +1,23 @@
+# Set from here, not by Android's init. Loaded last by pw5-prop-init.
+ro.hardware=pw5
+ro.bootmode=unknown
+ro.baseband=unknown
+ro.serialno=PW5
+ro.crypto.state=unsupported
+ro.logd.auditd=false
+ro.logd.auditd.dmesg=false
+logd.kernel=false
+ro.config.per_app_memcg=false
+persist.sys.disable_rescue=true
+persist.sys.usb.config=none
+sys.usb.config=none
+sys.usb.state=none
+sys.usb.configfs=0
+vold.has_adoptable=0
+net.tethering.noprovisioning=true
+# App thumbnails need a GPU inside system_server. Recents then uses plain screenshots.
+persist.enable_task_snapshots=false
+# Google's default is 2880x2560 and takes 29 MB of RAM
+ro.config.wallpaper=/system/media/wallpaper.png
+# No camera: without this apps wait for the camera service forever
+config.disable_cameraservice=true

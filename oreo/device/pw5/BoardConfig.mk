@@ -1,0 +1,27 @@
+# Kindle Paperwhite 5: MT8110, two Cortex-A53 cores running a 32-bit kernel, no GPU
+TARGET_NO_BOOTLOADER := true
+TARGET_NO_KERNEL := true
+TARGET_NO_RECOVERY := true
+TARGET_ARCH := arm
+TARGET_ARCH_VARIANT := armv7-a-neon
+TARGET_CPU_VARIANT := cortex-a53
+TARGET_CPU_ABI := armeabi-v7a
+TARGET_CPU_ABI2 := armeabi
+
+# Legacy framebuffer path, drawn by PixelFlinger. The vendor folder stays inside /system.
+TARGET_USES_HWC2 := false
+NUM_FRAMEBUFFER_SURFACE_BUFFERS := 2
+USE_OPENGL_RENDERER := true
+USE_CAMERA_STUB := true
+USE_LEGACY_LOCAL_AUDIO_HAL := true
+BOARD_USES_GENERIC_AUDIO := false
+BOARD_HAVE_BLUETOOTH := false
+
+WITH_DEXPREOPT := true
+WITH_DEXPREOPT_BOOT_IMG_AND_SYSTEM_SERVER_ONLY := false
+
+TARGET_USERIMAGES_USE_EXT4 := true
+BOARD_SYSTEMIMAGE_PARTITION_SIZE := 1610612736
+BOARD_FLASH_BLOCK_SIZE := 512
+TARGET_USERIMAGES_SPARSE_EXT_DISABLED := true
+BOARD_SEPOLICY_DIRS += build/target/board/generic/sepolicy

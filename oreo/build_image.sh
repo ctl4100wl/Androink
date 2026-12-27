@@ -1,0 +1,94 @@
+#!/bin/bash
+# Turn the finished AOSP build into dist/android81-pw5.ext4 (usage: build_image.sh [size in MB])
+set -euo pipefail
+H=$(cd "$(dirname "$0")" && pwd)
+P=$(dirname "$H")
+O=$H/src/out/target/product/pw5
+R=$H/rootfs
+IMG=$H/dist/android81-pw5.ext4
+[ -d "$O/system/framework" ] || { echo "Build Android first (build.sh)"; exit 1; }
+[ -d "$O/system/vendor" ] || { echo "no vendor folder in /system"; exit 1; }
+mkdir -p "$H/dist" "$R"
+
+# Remove paths inside the staging folder only; stops if that folder is not set
+gone() {
+    local f
+    for f in "$@"; do rm -rf -- "${R:?}/${f:?}"; done
+}
+
+rsync -a --delete --exclude=/system "$O/root/" "$R/"
+rsync -a --delete "$O/system/" "$R/system/"
+
+# These would touch the Kindle's boot, network, power or disks. They must not even be present.
+gone init charger res sbin/ueventd sbin/watchdogd sbin/healthd sbin/charger system/etc/init system/vendor/etc/init
+find "${R:?}" -maxdepth 1 \( -name 'init*.rc' -o -name 'ueventd*.rc' -o -name 'fstab.*' \) -delete
+for f in netd ndc vold vdc wificond healthd dnsmasq pppd mtpd racoon iptables ip6tables iptables-restore \
+         ip6tables-restore iptables-save ip6tables-save ip tc hostapd wpa_supplicant uncrypt update_engine \
+         applypatch bootstat bootanimation cameraserver storaged thermalserviced tombstoned incidentd fsck_msdos \
+         fsck.f2fs make_f2fs mke2fs make_ext4fs e2fsck resize2fs tune2fs sgdisk blkid secdiscard \
+         install-recovery.sh reboot halt poweroff perfprofd fastboot recovery newfs_msdos; do
+    gone "system/bin/$f" "system/xbin/$f" "system/vendor/bin/$f" "sbin/$f"
+done
+# The Kindle's kernel cannot be assumed to accept Google's syscall filters for media services
+gone system/etc/seccomp_policy system/vendor/etc/seccomp_policy system/recovery-from-boot.p
+# Test-only and useless-here apps
+for a in CtsShimPrebuilt CtsShimPrivPrebuilt CompanionDeviceManager; do gone "system/app/$a" "system/priv-app/$a"; done
+
+gone cache acct etc sdcard vendor default.prop d bugreports
+mkdir -p "$R"/{dev,proc,sys,data,mnt,storage,cache,sbin}
+ln -s /system/etc "$R/etc"
+ln -s /system/vendor "$R/vendor"
+ln -s /storage/self/primary "$R/sdcard"
+ln -sfn /storage/self/primary "$R/mnt/sdcard"
+
+install -m 0755 "$H/scripts/android-chroot-init.sh" "$R/sbin/android-chroot-init.sh"
+install -m 0755 "$H/native/pw5-prop-init8" "$R/sbin/pw5-prop-init"
+install -m 0755 "$H/native/pw5-dnsproxy8" "$R/sbin/pw5-dnsproxy"
+install -m 0755 "$H/native/pw5-run" "$H/native/pw5-vold8" "$H/native/pw5-unshare" "$R/sbin/"
+install -m 0755 "$P/dist/pw5-sock-exec" "$P/dist/pw5-daemon-stub" "$R/sbin/"
+install -m 0644 "$H/device/pw5/manifest.xml" "$R/system/vendor/manifest.xml"
+# Android's init reads /default.prop first; here it goes in front of build.prop
+cat "$O/root/default.prop" "$O/system/build.prop" > "$R/system/build.prop"
+install -m 0644 "$H/pw5.prop" "$R/system/etc/pw5.prop"
+install -D -m 0644 "$H/device/pw5/wallpaper.png" "$R/system/media/wallpaper.png"
+install -D -m 0644 "$H/exit-app/ExitToKindle.apk" "$R/system/app/ExitToKindle/ExitToKindle.apk"
+install -m 0644 "$P"/aosp/cacerts-extra/* "$R/system/etc/security/cacerts/"
+
+# Keep this PC's user name, host name and folders out of the image
+"$P/tools/gcc-arm-8.3/bin/arm-linux-gnueabihf-strip" "$R"/sbin/pw5-{dnsproxy,prop-init,run,vold8}
+python3 - "$R/system" <<'PY'
+import getpass, os, socket, sys
+user, host = getpass.getuser().encode(), socket.gethostname().encode()
+prop = sys.argv[1] + '/build.prop'
+t = open(prop, 'rb').read()
+for line in t.splitlines():
+    if line.startswith(b'ro.build.user='): user = line.split(b'=')[1]
+    if line.startswith(b'ro.build.host='): host = line.split(b'=')[1]
+short = b'pw5dev'.ljust(len(user[:6]), b'0')[:len(user[:6])]
+t = t.replace(b'ro.build.user=' + user, b'ro.build.user=pw5').replace(b'ro.build.host=' + host, b'ro.build.host=pw5')
+open(prop, 'wb').write(t.replace(user[:6], short))
+adbd = sys.argv[1] + '/bin/adbd'  # carries the build number, same length on purpose
+b = open(adbd, 'rb').read()
+open(adbd, 'wb').write(b.replace(b'eng.' + user[:6], b'eng.' + short))
+PY
+
+# The environment Android's init would have set
+{
+    echo 'export PATH=/sbin:/system/sbin:/system/bin:/system/xbin:/vendor/bin:/vendor/xbin'
+    sed -n 's/^ *export \([A-Z_]*\) \(.*\)$/export \1=\2/p' "$O/root/init.environ.rc"
+} > "$R/system/etc/pw5-env.sh"
+grep -q '^export BOOTCLASSPATH=/' "$R/system/etc/pw5-env.sh"
+(cd "$R/system/framework" && find . -type f -print0 | sort -z | xargs -0 cat | md5sum) > "$R/system/etc/pw5-build"
+
+USED=$(du -sm "$R" | cut -f1)
+SIZE=${1:-$((USED + 1024))}
+echo "system: $USED MB, image: $SIZE MB"
+rm -f "$IMG.new"
+# Android checks ownership: everything must belong to root, so build under fakeroot.
+export R IMG SIZE
+fakeroot sh -ec 'chown -hR 0:0 "$R"
+    chown -R 0:2000 "$R/system/bin" "$R/system/xbin" "$R/system/vendor/bin"
+    mke2fs -q -t ext4 -O ^orphan_file,^64bit,^metadata_csum,^metadata_csum_seed -d "$R" -L android81 -m 1 -F "$IMG.new" "${SIZE}M"'
+e2fsck -fn "$IMG.new"
+mv "$IMG.new" "$IMG"
+ls -las "$IMG"

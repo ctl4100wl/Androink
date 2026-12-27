@@ -1,83 +1,57 @@
-# android5onpw5
+# android5onpw5: Android 8.1 Go branch
 
-Android 5.1.1 (AOSP, API 22) running in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix).
-The Kindle's own system stays in place: Android starts from the library and closes back to it.
+Android 8.1 Go (AOSP `android-8.1.0_r81`, no Treble) running in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix), beside the Kindle's own system.
+The Android 5.1.1 version is on the [`main`](../../tree/main) branch. Both can be installed, but only one can run at a time.
 
-Made for and tested only on **firmware 5.18.1**, kernel `4.9.77-lab126`. The two kernel modules match that kernel only.
+Runs on a real Paperwhite 5 with firmware 5.18.6, kernel `4.9.77-lab126`. The two kernel modules match that kernel only.
 
-**Works:** touch, launcher, navigation bar, installing APKs, the Kindle's Wi-Fi inside Android, clock, video (slow).
-**Does not:** sound, real battery level, Bluetooth, GPU.
+**Works:** touch, Launcher3, installing APKs, the Kindle's Wi-Fi inside Android, WebView 138, microG.
+**Does not:** sound, Bluetooth, GPU. Video is slow and the battery level may be wrong.
 
-## Warnings
-
-- **Never use USB drive mode while Android is open.** The Android image is on the partition your PC would mount, and both writing to it at once destroys it. The scripts block drive mode until Android has closed cleanly. If Android froze, reboot the Kindle *before* connecting it to a PC. USBNetwork is safe.
-- Never run Android's own `/init` or `netd` on the Kindle: they can reboot it or cut its network. The scripts here replace both.
-- This is a hobby project. Have a way to recover your Kindle.
+**Known problem:** a very heavy web page can use up the memory. Android then closes and the Kindle screen comes back.
 
 ## Install
 
-You need a jailbreak and `sh_integration` (runs `.sh` files from the library), about 1.6 GB free, and preferably SSH.
+Download `AndroidGo-8.1-PW5.zip` from the [releases](../../releases) and follow `GUIDE.md` inside it (also [here](oreo/GUIDE.md)).
 
-**From a release:** unzip it and copy `android/` and `documents/` into the Kindle's main folder (`/mnt/us`), merging with what is there. `extensions/` is an optional KUAL menu.
-
-**From your own build:** copy everything in `dist/` except `documents/` and `extensions/` to `/mnt/us/android/`, then `dist/documents/Android.sh` to `/mnt/us/documents/`.
-
-Eject the Kindle, then tap **Android 5.1** in the library.
-
-The first start takes a few minutes and creates a 1 GB swap file.
-
-## Use
-
-- **Leave:** open **Exit to Kindle** in Android, or run `/mnt/us/android/stop_android.sh` over SSH.
-- **Apps:** put `.apk` files in `/mnt/us/android/apks/`; new ones are installed at the next start. They must support Android 5.1.
-- **Internet:** choose networks on the Kindle. Android's Wi-Fi switch does nothing.
-- **NewPipe:** 0.28.8 is the last version for Android 5. Choose WebM and 240p; expect 2-3 fps.
-- **ADB** is off, because it is an open root shell on port 5555. For one run: `ANDROID_ADB=1 /mnt/us/android/start_android.sh`.
-- **Logs:** `/mnt/us/android/start.log`, `/tmp/android/data/boot.log`, `/tmp/android/data/logcat.txt`.
+**Never use USB drive mode while Android is running.** The PC and Android would write to the same storage and could destroy it.
 
 ## Build
 
-On Linux with `java` (11+), `python3`, `curl`, `e2fsprogs`, `fakeroot` and `openssl`. No root needed.
+Needs Linux and a lot of disk space: the Android source alone is about 60-80 GB. These are the steps used here, not tried yet from a fresh clone.
 
 ```sh
-./fetch_tools.sh
+./fetch_tools.sh && ./fetch_tools.sh kernel
+cd oreo
+./fetch_source.sh          # Android source, into oreo/src
+./fix_python.sh
+python3 apply_patches.py   # the changes for the Kindle
+python3 get_apps.py        # checks and places WebView and microG from oreo/prebuilt-dl
 ./build.sh
+for f in native/*.c; do ../tools/gcc-arm-8.3/bin/arm-linux-gnueabihf-gcc -O2 -static -o "${f%.c}" "$f" -lpthread; done
+python3 exit-app/build.py
+./build_image.sh           # dist/android81-pw5.ext4
+./package.sh               # ../androidgo, ready for the Kindle
+./release.sh               # ../release/AndroidGo-8.1-PW5.zip
 ```
 
-This downloads Google's Android 5.1 emulator image, strips and patches it, and writes `dist/android51-pw5.ext3`.
-Ready-made ARM programs and modules are in `dist/`. To rebuild them:
-
-```sh
-./fetch_tools.sh kernel
-make -C prop-init install
-make -C eink-bridge && cp eink-bridge/pw5-eink-bridge dist/
-modules/build_modules.sh
-```
+WebView and microG are not in this repository. `get_apps.py` lists the exact files it expects, and `NOTICE.txt` where they come from.
 
 ## What is here
 
 | Path | Purpose |
 |---|---|
-| `aosp/unpack_stock.py` | unpacks Google's image |
-| `aosp/strip_aosp.py` | removes unused apps and files, low-memory settings |
-| `aosp/patch_rootfs.py` | libselinux patch, software graphics only, `default.prop` |
-| `aosp/restore_stock.py` | puts code back into the framework jars; patches battery, alarms, Wi-Fi and Ethernet services |
-| `aosp/deodex_apks.py` | puts code back into the system apps |
-| `aosp/build_image.sh` | collects `dist/` and builds the ext3 image |
-| `aosp/exit-app/` | the Exit to Kindle app. Its signing key is public on purpose, so all builds match |
-| `aosp/cacerts-extra/` | current Mozilla root certificates (Android 5.1's date from 2015) |
-| `scripts/` | start, stop, APK install, Android's boot script, library launcher, KUAL menu |
-| `prop-init/` | small stand-ins for Android's init properties, netd and DNS |
-| `eink-bridge/` | copies Android's screen to the E Ink panel, with a fast mode for video |
-| `modules/` | `ashmem` and a virtual framebuffer for the Kindle's kernel |
+| `oreo/apply_patches.py`, `oreo/patches/`, `oreo/java/` | changes to Google's source |
+| `oreo/device/pw5/` | the Kindle as an Android device: packages, settings |
+| `oreo/scripts/` | start, stop, APK install, Android's boot script, library launcher, KUAL menu |
+| `oreo/native/` | small stand-ins for Android's init, vold and DNS |
+| `oreo/bridge/` | copies Android's screen to the E Ink panel, refreshing only what changed |
+| `oreo/exit-app/` | the Exit to Kindle app |
+| `oreo/qemu/` | boot test in an emulator |
+| `modules/`, `prop-init/`, `dist/`, `aosp/cacerts-extra/` | shared with the Android 5.1 version |
 
-## How it works
-
-- Android draws into a virtual framebuffer (`vfb_pw5`). `pw5-eink-bridge` finds what changed, dithers it to grey and sends it to the panel. Areas in constant motion switch to the fast black-and-white A2 waveform.
-- Android's binder uses the kernel's spare `vndbinder` device, so it never meets the Kindle's own binder services.
-- Android sees a pretend `eth0`, reported as Wi-Fi, whenever the Kindle is online. Nothing changes the Kindle's interfaces, routes or firewall.
-- If Android crashes three times, its logs are saved and the Kindle UI returns.
+The rest of the folders belong to the Android 5.1 build and are kept because some of its files are used here.
 
 ## Licence
 
-Code here is GPL-2.0 (`LICENSE`). `ashmem` comes from the Linux kernel. Android itself is downloaded from Google and keeps its own licences.
+Code here is GPL-2.0 (`LICENSE`). Android, WebView and microG keep their own licences, see `oreo/NOTICE.txt`.

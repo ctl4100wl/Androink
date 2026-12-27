@@ -1,0 +1,35 @@
+{
+    "items": [
+        {
+            "name": "AndroidGo",
+            "priority": 1,
+            "items": [
+                {
+                    "name": "Start AndroidGo (Kill Framework)",
+                    "priority": 1,
+                    "action": "bin/kual_start.sh",
+                    "exitmenu": true,
+                    "checked": true
+                },
+                {
+                    "name": "Stop AndroidGo & Restore Kindle",
+                    "priority": 2,
+                    "action": "bin/kual_stop.sh",
+                    "exitmenu": true
+                },
+                {
+                    "name": "Install APKs (/mnt/us/androidgo/apks)",
+                    "priority": 3,
+                    "action": "bin/kual_install_apks.sh",
+                    "exitmenu": false
+                },
+                {
+                    "name": "Check Status (RAM / Ashmem / Binder)",
+                    "priority": 4,
+                    "action": "bin/kual_status.sh",
+                    "exitmenu": false
+                }
+            ]
+        }
+    ]
+}

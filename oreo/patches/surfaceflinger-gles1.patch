@@ -1,0 +1,462 @@
+diff --git a/services/surfaceflinger/Android.mk b/services/surfaceflinger/Android.mk
+index 38529b6..394947a 100644
+--- a/services/surfaceflinger/Android.mk
++++ b/services/surfaceflinger/Android.mk
+@@ -57,6 +57,7 @@ ifeq ($(TARGET_USES_HWC2),true)
+ else
+     LOCAL_SRC_FILES += \
+         SurfaceFlinger_hwc1.cpp \
++        RenderEngine/GLES10RenderEngine.cpp \
+         DisplayHardware/HWComposer_hwc1.cpp
+ endif
+ 
+diff --git a/services/surfaceflinger/RenderEngine/GLES10RenderEngine.cpp b/services/surfaceflinger/RenderEngine/GLES10RenderEngine.cpp
+new file mode 100644
+index 0000000..ddd00f0
+--- /dev/null
++++ b/services/surfaceflinger/RenderEngine/GLES10RenderEngine.cpp
+@@ -0,0 +1,235 @@
++/*
++ * Copyright 2013 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <GLES/gl.h>
++#include <GLES/glext.h>
++
++#include <ui/Rect.h>
++
++#include <utils/String8.h>
++#include <cutils/compiler.h>
++
++#include "GLES10RenderEngine.h"
++#include "Mesh.h"
++#include "Texture.h"
++
++// ---------------------------------------------------------------------------
++namespace android {
++// ---------------------------------------------------------------------------
++
++GLES10RenderEngine::GLES10RenderEngine() {
++
++    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &mMaxTextureSize);
++    glGetIntegerv(GL_MAX_VIEWPORT_DIMS, mMaxViewportDims);
++
++    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++    glPixelStorei(GL_PACK_ALIGNMENT, 4);
++    glEnableClientState(GL_VERTEX_ARRAY);
++    glShadeModel(GL_FLAT);
++    glDisable(GL_DITHER);
++    glDisable(GL_CULL_FACE);
++
++    const uint16_t protTexData[] = { 0 };
++    glGenTextures(1, &mProtectedTexName);
++    glBindTexture(GL_TEXTURE_2D, mProtectedTexName);
++    glTexParameterx(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    glTexParameterx(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    glTexParameterx(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
++    glTexParameterx(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
++    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0,
++            GL_RGB, GL_UNSIGNED_SHORT_5_6_5, protTexData);
++}
++
++GLES10RenderEngine::~GLES10RenderEngine() {
++}
++
++
++size_t GLES10RenderEngine::getMaxTextureSize() const {
++    return mMaxTextureSize;
++}
++
++size_t GLES10RenderEngine::getMaxViewportDims() const {
++    return
++        mMaxViewportDims[0] < mMaxViewportDims[1] ?
++            mMaxViewportDims[0] : mMaxViewportDims[1];
++}
++
++void GLES10RenderEngine::setViewportAndProjection(
++        size_t vpw, size_t vph, Rect sourceCrop, size_t hwh, bool yswap,
++        Transform::orientation_flags rotation) {
++    glViewport(0, 0, vpw, vph);
++    glMatrixMode(GL_PROJECTION);
++    glLoadIdentity();
++
++    size_t l = sourceCrop.left;
++    size_t r = sourceCrop.right;
++
++    // In GL, (0, 0) is the bottom-left corner, so flip y coordinates
++    size_t t = hwh - sourceCrop.top;
++    size_t b = hwh - sourceCrop.bottom;
++
++    if (yswap) {
++        glOrthof(l, r, t, b, 0, 1);
++    } else {
++        glOrthof(l, r, b, t, 0, 1);
++    }
++
++    switch (rotation) {
++        case Transform::ROT_0:
++            break;
++        case Transform::ROT_90:
++            glRotatef(90, 0, 0, 1);
++            break;
++        case Transform::ROT_180:
++            glRotatef(180, 0, 0, 1);
++            break;
++        case Transform::ROT_270:
++            glRotatef(270, 0, 0, 1);
++            break;
++        default:
++            break;
++    }
++
++    glMatrixMode(GL_MODELVIEW);
++}
++
++void GLES10RenderEngine::setupLayerBlending(
++    bool premultipliedAlpha, bool opaque, int alpha) {
++    // OpenGL ES 1.0 doesn't support texture combiners.
++    // This path doesn't properly handle opaque layers that have non-opaque
++    // alpha values. The alpha channel will be copied into the framebuffer or
++    // screenshot, so if the framebuffer or screenshot is blended on top of
++    // something else,  whatever is below the window will incorrectly show
++    // through.
++    if (CC_UNLIKELY(alpha < 0xFF)) {
++        GLfloat floatAlpha = alpha * (1.0f / 255.0f);
++        if (premultipliedAlpha) {
++            glColor4f(floatAlpha, floatAlpha, floatAlpha, floatAlpha);
++        } else {
++            glColor4f(1.0f, 1.0f, 1.0f, floatAlpha);
++        }
++        glTexEnvx(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
++    } else {
++        glTexEnvx(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
++    }
++
++    if (alpha < 0xFF || !opaque) {
++        glEnable(GL_BLEND);
++        glBlendFunc(premultipliedAlpha ? GL_ONE : GL_SRC_ALPHA,
++                    GL_ONE_MINUS_SRC_ALPHA);
++    } else {
++        glDisable(GL_BLEND);
++    }
++}
++
++void GLES10RenderEngine::setupDimLayerBlending(int alpha) {
++    glDisable(GL_TEXTURE_EXTERNAL_OES);
++    glDisable(GL_TEXTURE_2D);
++    if (alpha == 0xFF) {
++        glDisable(GL_BLEND);
++    } else {
++        glEnable(GL_BLEND);
++        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++    }
++    glColor4f(0, 0, 0, alpha/255.0f);
++}
++
++void GLES10RenderEngine::setupLayerTexturing(const Texture& texture) {
++    GLuint target = texture.getTextureTarget();
++    glBindTexture(target, texture.getTextureName());
++    GLenum filter = GL_NEAREST;
++    if (texture.getFiltering()) {
++        filter = GL_LINEAR;
++    }
++    glTexParameterx(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++    glTexParameterx(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    glTexParameterx(target, GL_TEXTURE_MAG_FILTER, filter);
++    glTexParameterx(target, GL_TEXTURE_MIN_FILTER, filter);
++    glMatrixMode(GL_TEXTURE);
++    glLoadMatrixf(texture.getMatrix().asArray());
++    glMatrixMode(GL_MODELVIEW);
++    glDisable(GL_TEXTURE_2D);
++    glEnable(GL_TEXTURE_EXTERNAL_OES);
++}
++
++void GLES10RenderEngine::setupLayerBlackedOut() {
++    glBindTexture(GL_TEXTURE_2D, mProtectedTexName);
++    glMatrixMode(GL_TEXTURE);
++    glLoadIdentity();
++    glMatrixMode(GL_MODELVIEW);
++    glDisable(GL_TEXTURE_EXTERNAL_OES);
++    glEnable(GL_TEXTURE_2D);
++}
++
++void GLES10RenderEngine::disableTexturing() {
++    glDisable(GL_TEXTURE_EXTERNAL_OES);
++    glDisable(GL_TEXTURE_2D);
++}
++
++void GLES10RenderEngine::disableBlending() {
++    glDisable(GL_BLEND);
++}
++
++void GLES10RenderEngine::bindImageAsFramebuffer(EGLImageKHR /*image*/,
++        uint32_t* texName, uint32_t* fbName, uint32_t* status) {
++    // The software GLES 1.0 renderer has no framebuffer objects.
++    *texName = 0;
++    *fbName = 0;
++    *status = 1;
++}
++
++void GLES10RenderEngine::unbindFramebuffer(uint32_t /*texName*/, uint32_t /*fbName*/) {
++}
++
++void GLES10RenderEngine::setupFillWithColor(float r, float g, float b, float a) {
++    glColor4f(r, g, b, a);
++    glDisable(GL_TEXTURE_EXTERNAL_OES);
++    glDisable(GL_TEXTURE_2D);
++    glDisable(GL_BLEND);
++}
++
++void GLES10RenderEngine::drawMesh(const Mesh& mesh) {
++    if (mesh.getTexCoordsSize()) {
++        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
++        glTexCoordPointer(mesh.getTexCoordsSize(),
++                GL_FLOAT,
++                mesh.getByteStride(),
++                mesh.getTexCoords());
++    }
++
++    glVertexPointer(mesh.getVertexSize(),
++            GL_FLOAT,
++            mesh.getByteStride(),
++            mesh.getPositions());
++
++    glDrawArrays(mesh.getPrimitive(), 0, mesh.getVertexCount());
++
++    if (mesh.getTexCoordsSize()) {
++        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
++    }
++}
++
++void GLES10RenderEngine::dump(String8& result) {
++    RenderEngine::dump(result);
++}
++
++// ---------------------------------------------------------------------------
++}; // namespace android
++// ---------------------------------------------------------------------------
++
++#if defined(__gl2_h_)
++#error "don't include gl2/gl2.h in this file"
++#endif
+diff --git a/services/surfaceflinger/RenderEngine/GLES10RenderEngine.h b/services/surfaceflinger/RenderEngine/GLES10RenderEngine.h
+new file mode 100644
+index 0000000..81a1e51
+--- /dev/null
++++ b/services/surfaceflinger/RenderEngine/GLES10RenderEngine.h
+@@ -0,0 +1,76 @@
++/*
++ * Copyright 2013 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++
++#ifndef SF_GLES10RENDERENGINE_H_
++#define SF_GLES10RENDERENGINE_H_
++
++#include <stdint.h>
++#include <sys/types.h>
++
++#include <GLES/gl.h>
++#include <Transform.h>
++
++#include "RenderEngine.h"
++
++// ---------------------------------------------------------------------------
++namespace android {
++// ---------------------------------------------------------------------------
++
++class String8;
++class Mesh;
++class Texture;
++
++class GLES10RenderEngine : public RenderEngine {
++    GLuint mProtectedTexName;
++    GLint mMaxViewportDims[2];
++    GLint mMaxTextureSize;
++
++    virtual void bindImageAsFramebuffer(EGLImageKHR image,
++            uint32_t* texName, uint32_t* fbName, uint32_t* status);
++    virtual void unbindFramebuffer(uint32_t texName, uint32_t fbName);
++
++public:
++    virtual bool isSoftwareGles1() const { return true; }
++    GLES10RenderEngine();
++
++protected:
++    virtual ~GLES10RenderEngine();
++
++    virtual void dump(String8& result);
++    virtual void setViewportAndProjection(size_t vpw, size_t vph,
++            Rect sourceCrop, size_t hwh, bool yswap,
++            Transform::orientation_flags rotation);
++    virtual void setupLayerBlending(bool premultipliedAlpha, bool opaque,
++            int alpha);
++    virtual void setupDimLayerBlending(int alpha);
++    virtual void setupLayerTexturing(const Texture& texture);
++    virtual void setupLayerBlackedOut();
++    virtual void setupFillWithColor(float r, float g, float b, float a) ;
++    virtual void disableTexturing();
++    virtual void disableBlending();
++
++    virtual void drawMesh(const Mesh& mesh);
++
++    virtual size_t getMaxTextureSize() const;
++    virtual size_t getMaxViewportDims() const;
++};
++
++// ---------------------------------------------------------------------------
++}; // namespace android
++// ---------------------------------------------------------------------------
++
++#endif /* SF_GLES10RENDERENGINE_H_ */
+diff --git a/services/surfaceflinger/RenderEngine/RenderEngine.cpp b/services/surfaceflinger/RenderEngine/RenderEngine.cpp
+index 56e9ac0..acf40e4 100644
+--- a/services/surfaceflinger/RenderEngine/RenderEngine.cpp
++++ b/services/surfaceflinger/RenderEngine/RenderEngine.cpp
+@@ -20,6 +20,9 @@
+ 
+ #include "RenderEngine.h"
+ #include "GLES20RenderEngine.h"
++#ifndef USE_HWC2
++#include "GLES10RenderEngine.h"
++#endif
+ #include "GLExtensions.h"
+ #include "Mesh.h"
+ 
+@@ -131,7 +134,12 @@ RenderEngine* RenderEngine::create(EGLDisplay display, int hwcFormat, uint32_t f
+     switch (version) {
+     case GLES_VERSION_1_0:
+     case GLES_VERSION_1_1:
++#ifndef USE_HWC2
++        // Software renderer (libGLES_android)
++        engine = new GLES10RenderEngine();
++#else
+         LOG_ALWAYS_FATAL("SurfaceFlinger requires OpenGL ES 2.0 minimum to run.");
++#endif
+         break;
+     case GLES_VERSION_2_0:
+     case GLES_VERSION_3_0:
+diff --git a/services/surfaceflinger/RenderEngine/RenderEngine.h b/services/surfaceflinger/RenderEngine/RenderEngine.h
+index 9544579..04c2175 100644
+--- a/services/surfaceflinger/RenderEngine/RenderEngine.h
++++ b/services/surfaceflinger/RenderEngine/RenderEngine.h
+@@ -71,6 +71,9 @@ public:
+     // dump the extension strings. always call the base class.
+     virtual void dump(String8& result);
+ 
++    // drawn by the CPU with GLES 1.0: no framebuffer objects
++    virtual bool isSoftwareGles1() const { return false; }
++
+     // helpers
+     void flush();
+     void clearWithColor(float red, float green, float blue, float alpha);
+diff --git a/services/surfaceflinger/SurfaceFlinger.h b/services/surfaceflinger/SurfaceFlinger.h
+index 99d4a1a..6b54fc8 100644
+--- a/services/surfaceflinger/SurfaceFlinger.h
++++ b/services/surfaceflinger/SurfaceFlinger.h
+@@ -449,6 +449,14 @@ private:
+             int32_t minLayerZ, int32_t maxLayerZ,
+             bool yswap, bool useIdentityTransform, Transform::orientation_flags rotation);
+ 
++#ifndef USE_HWC2
++    status_t captureScreenPbufferLocked(
++            const sp<const DisplayDevice>& hw, ANativeWindowBuffer* buffer,
++            Rect sourceCrop, uint32_t reqWidth, uint32_t reqHeight,
++            int32_t minLayerZ, int32_t maxLayerZ,
++            bool useIdentityTransform, Transform::orientation_flags rotation);
++#endif
++
+ #ifdef USE_HWC2
+     status_t captureScreenImplLocked(const sp<const DisplayDevice>& device,
+                                      ANativeWindowBuffer* buffer, Rect sourceCrop,
+diff --git a/services/surfaceflinger/SurfaceFlinger_hwc1.cpp b/services/surfaceflinger/SurfaceFlinger_hwc1.cpp
+index b28fe68..9eea9e3 100644
+--- a/services/surfaceflinger/SurfaceFlinger_hwc1.cpp
++++ b/services/surfaceflinger/SurfaceFlinger_hwc1.cpp
+@@ -3871,6 +3871,44 @@ void SurfaceFlinger::renderScreenImplLocked(
+ }
+ 
+ 
++status_t SurfaceFlinger::captureScreenPbufferLocked(
++        const sp<const DisplayDevice>& hw, ANativeWindowBuffer* buffer,
++        Rect sourceCrop, uint32_t reqWidth, uint32_t reqHeight,
++        int32_t minLayerZ, int32_t maxLayerZ,
++        bool useIdentityTransform, Transform::orientation_flags rotation)
++{
++    const EGLint attribs[] = {
++            EGL_WIDTH, static_cast<EGLint>(reqWidth),
++            EGL_HEIGHT, static_cast<EGLint>(reqHeight), EGL_NONE };
++    EGLSurface surface = eglCreatePbufferSurface(mEGLDisplay,
++            mRenderEngine->getEGLConfig(), attribs);
++    if (surface == EGL_NO_SURFACE) {
++        ALOGE("captureScreen: no pbuffer: %#x", eglGetError());
++        return NO_MEMORY;
++    }
++    status_t result = INVALID_OPERATION;
++    if (eglMakeCurrent(mEGLDisplay, surface, surface, mEGLContext)) {
++        renderScreenImplLocked(hw, sourceCrop, reqWidth, reqHeight, minLayerZ, maxLayerZ,
++                true, useIdentityTransform, rotation);
++        getRenderEngine().flush();
++        sp<GraphicBuffer> gb(static_cast<GraphicBuffer*>(buffer));
++        uint8_t* dst = NULL;
++        result = gb->lock(GRALLOC_USAGE_SW_WRITE_OFTEN, reinterpret_cast<void**>(&dst));
++        if (result == NO_ERROR) {
++            for (uint32_t y = 0; y < reqHeight; y++) {
++                getRenderEngine().readPixels(0, y, reqWidth, 1,
++                        reinterpret_cast<uint32_t*>(dst + size_t(y) * gb->getStride() * 4));
++            }
++            gb->unlock();
++        }
++    }
++    // back to the screen, which renderScreenImplLocked already restored the projection for
++    getDefaultDisplayDeviceLocked()->makeCurrent(mEGLDisplay, mEGLContext);
++    getDefaultDisplayDeviceLocked()->setViewportAndProjection();
++    eglDestroySurface(mEGLDisplay, surface);
++    return result;
++}
++
+ status_t SurfaceFlinger::captureScreenImplLocked(
+         const sp<const DisplayDevice>& hw,
+         const sp<IGraphicBufferProducer>& producer,
+@@ -3938,7 +3976,16 @@ status_t SurfaceFlinger::captureScreenImplLocked(
+              * server-side waits on the fence that dequeueBuffer returns.
+              */
+             result = native_window_dequeue_buffer_and_wait(window,  &buffer);
+-            if (result == NO_ERROR) {
++            if (result == NO_ERROR && getRenderEngine().isSoftwareGles1()) {
++                // No framebuffer objects: draw into a pbuffer and copy it out.
++                result = captureScreenPbufferLocked(hw, buffer, sourceCrop, reqWidth, reqHeight,
++                        minLayerZ, maxLayerZ, useIdentityTransform, rotation);
++                if (result == NO_ERROR) {
++                    result = window->queueBuffer(window, buffer, -1);
++                } else {
++                    window->cancelBuffer(window, buffer, -1);
++                }
++            } else if (result == NO_ERROR) {
+                 int syncFd = -1;
+                 // create an EGLImage from the buffer so we can later
+                 // turn it into a texture

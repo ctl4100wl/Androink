@@ -1,0 +1,14 @@
+What this package contains and where it comes from
+
+Android 8.1.0_r81 (AOSP)      https://android.googlesource.com          Apache 2.0 and others
+  Changes: source/oreo/apply_patches.py and source/oreo/patches
+ashmem_linux.ko, vfb_pw5.ko   source/modules                            GPL 2.0 (source/COPYING)
+Screen bridge, helper tools   source/oreo/bridge, source/oreo/native, source/oreo/scripts
+microG Services 0.3.19.252432, Companion, GsfProxy 0.1.0
+                              https://github.com/microg                 Apache 2.0
+  The APK of microG Services was slimmed: unused CPU libraries are empty files.
+Android System WebView 138.0.7204.63 (LineageOS build of Chromium)
+                              https://github.com/LineageOS/android_external_chromium-webview_prebuilt_arm
+                                                                        BSD and others
+
+Not made or endorsed by Amazon or Google.
