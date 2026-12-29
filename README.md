@@ -1,4 +1,4 @@
-# android5onpw5
+# Androink
 
 Android 5.1.1 (AOSP, API 22) running in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix).
 The Kindle's own system stays in place: Android starts from the library and closes back to it.
