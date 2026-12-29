@@ -41,4 +41,10 @@ make -C "$ROOT_DIR/modules/vfb_pw5" KDIR="$KDIR" CROSS_COMPILE="$CROSS_COMPILE" 
 cp "$ROOT_DIR/modules/vfb_pw5/vfb_pw5.ko" "$ROOT_DIR/dist/vfb_pw5.ko"
 
 
+echo "Building bpf_pw5.ko and ion_pw5.ko (optional, for later Android 10 work; the image does not use them)..."
+for m in bpf_pw5 ion_pw5; do
+    make -C "$ROOT_DIR/modules/$m" KDIR="$KDIR" CROSS_COMPILE="$CROSS_COMPILE" all
+    "${CROSS_COMPILE}strip" -g -o "$ROOT_DIR/dist/$m.ko" "$ROOT_DIR/modules/$m/$m.ko"
+done
+
 echo "Done. Modules copied to $ROOT_DIR/dist/."

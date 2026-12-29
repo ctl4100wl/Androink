@@ -36,3 +36,7 @@ modules.order
 /oreo/**/*.log
 /androidgo/
 /release/
+/android10/
+/dist/bpf_pw5.ko
+/dist/ion_pw5.ko
+/modules/*/test/mod/

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="config_showNavigationBar">true</bool>
+    <bool name="config_dreamsSupported">false</bool>
+    <bool name="config_supportsMultiWindow">false</bool>
+    <bool name="config_supportsSplitScreenMultiWindow">false</bool>
+    <bool name="config_animateScreenLights">false</bool>
+    <!-- Small task pictures, for the launcher's Recents list -->
+    <bool name="config_lowRamTaskSnapshotsAndRecents">true</bool>
+    <!-- One user, no SMS, no calls -->
+    <bool name="config_voice_capable">false</bool>
+    <bool name="config_sms_capable">false</bool>
+</resources>

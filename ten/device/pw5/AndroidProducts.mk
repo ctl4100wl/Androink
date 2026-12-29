@@ -1,0 +1,2 @@
+PRODUCT_MAKEFILES := $(LOCAL_DIR)/pw5.mk
+COMMON_LUNCH_CHOICES := pw5-userdebug

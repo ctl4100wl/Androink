@@ -1,0 +1,13 @@
+What this package contains and where it comes from
+
+Android 10 (AOSP), tag android-security-10.0.0_r75
+                              https://android.googlesource.com          Apache 2.0 and others
+  Changes: source/ten/apply_patches.py, source/ten/java, source/ten/native/renderengine
+  WebView is the prebuilt one that comes with the Android 10 source.
+ashmem_linux.ko, vfb_pw5.ko   source/modules                            GPL 2.0 (source/COPYING)
+Screen bridge, helper tools, scripts
+                              source/oreo/bridge, source/prop-init, source/ten
+                                                                        GPL 2.0
+Root certificates             Mozilla's list
+
+Not made or endorsed by Amazon or Google.
