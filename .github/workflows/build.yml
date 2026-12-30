@@ -2,9 +2,9 @@ name: Android 10 PW5/PW6 checks
 
 on:
   push:
-    branches: [ main, master, android-10 ]
+    branches: [ main, master, android-10, android-10-pw6 ]
   pull_request:
-    branches: [ main, master, android-10 ]
+    branches: [ main, master, android-10, android-10-pw6 ]
   workflow_dispatch:
     inputs:
       kindle:
