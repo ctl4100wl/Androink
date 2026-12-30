@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/ctl4100wl/androink/main/docs/banner.png" alt="Androink" width="700"></p>
+
 # Androink
 
 Android 5.1.1 (AOSP, API 22) running in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix).
