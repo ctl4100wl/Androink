@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/ctl4100wl/androink/main/docs/banner.png" alt="Androink" width="700"></p>
+
 # AndroidGo: Android 8.1 Go for the Kindle Paperwhite 5 (firmware 5.18.6)
 
 Lives beside the Android 5.1 version: its own folder, its own library entry. Only one of the two can run at a time.

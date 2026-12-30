@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/ctl4100wl/androink/main/docs/banner.png" alt="Androink" width="700"></p>
+
 # Android 8.1 Go branch
 
 Android 8.1 Go (AOSP `android-8.1.0_r81`, no Treble) running in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix), beside the Kindle's own system.
