@@ -1,9 +1,8 @@
-# AndroidGo for Kindle Paperwhite 5: guide
+# AndroidInk for Kindle Paperwhite 5: guide
 
 Android 8.1 Go that runs beside the Kindle's own system. You start it from the library, and **Exit to Kindle** brings you back. It is a hobby project: you use it at your own risk.
 
-**Status:** the same Android runs on a real Paperwhite 5. This exact image has been started in an emulator, but not yet installed fresh on a Kindle, so you may be the first.
-
+**Status:** tested on pw5 but not as smooth as android 10, consider using this https://github.com/ctl4100wl/Androink#androink-android-10-branch
 ## Check first
 
 - **Kindle Paperwhite 5 only** (11th generation, 2021). Tested on one, with firmware 5.18.6.
@@ -59,11 +58,5 @@ Sound, Bluetooth and the GPU. The battery level may be wrong. Video is slow. Pop
 
 ## Remove it
 
-Exit Android, then delete `androidgo`, `documents/AndroidGo.sh` and `extensions/androidgo`. Your Android apps and their data go with them. Nothing was changed in the Kindle's own system.
+Exit Android, then delete `androidgo`, `documents/AndroidGo.sh` and `extensions/androidgo`. Your Android apps and their data go with them. 
 
-## Good to know
-
-- This is a test build signed with Android's public test keys. Do not keep important accounts or passwords in it.
-- Updating by copying a new `android81-pw5.ext4` over the old one erases your Android apps and data.
-- `SHA256SUMS` in the `androidgo` folder lets you check that the files copied correctly.
-- More detail is in `androidgo/README.md`. Source of the drivers, tools and changes is in `source`.
