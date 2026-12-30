@@ -1,7 +1,6 @@
 # Androink: Android 10 branch
 
 Full Android 10 (AOSP `android-security-10.0.0_r75`, stripped, not Go) running in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix), beside the Kindle's own system.
-Android 5.1.1 is on [`main`](../../tree/main) and Android 8.1 Go on [`android-8`](../../tree/android-8). All can be installed, but only one can run at a time.
 
 **This is an early debug build.** It runs on a real Paperwhite 5 with kernel `4.9.77-lab126`. The two kernel modules match that kernel only.
 
