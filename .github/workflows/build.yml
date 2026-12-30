@@ -1,245 +1,57 @@
-name: Android 10 PW5/PW6 Build
+name: Android 10 PW5/PW6 checks
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, android-10 ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, android-10 ]
   workflow_dispatch:
     inputs:
       kindle:
         description: 'Target Kindle model (pw5 or pw6)'
         required: false
-        default: 'pw5'
+        default: 'pw6'
 
 jobs:
-  build:
+  validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
     env:
-      KINDLE: ${{ github.event.inputs.kindle || 'pw5' }}
-      ANDROID_NDK_HOME: "/opt/android-ndk"
+      KINDLE: ${{ github.event.inputs.kindle || 'pw6' }}
 
     steps:
-      # ============================================================
-      # 1. Cache tools between runs
-      # ============================================================
-      - name: Cache GCC arm toolchain
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/gcc-arm-8.3
-            ~/.local/opt/arm-compiler
-          key: gcc-arm-8.3-${{ runner.os }}-${{ hashFiles('.github/workflows/build.yml') }}
+      - name: Check out repository
+        uses: actions/checkout@v4
 
-      - name: Cache Python modules
-        uses: actions/cache@v4
-        with:
-          path: ~/python-modules
-          key: python-modules-${{ runner.os }}-${{ hashFiles('.github/workflows/build.yml') }}
-
-      # ============================================================
-      # 2. Set up build environment
-      # ============================================================
-      - name: Install build dependencies
+      - name: Python syntax
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            git \
-            python3 \
-            python3-pip \
-            file \
-            wget \
-            xz-utils \
-            zip \
-            unzip \
-            bc \
-            libelf-dev \
-            cpio \
-            libssl-dev \
-            flex \
-            bison \
-            kmod \
-            qemu-user-static \
-            device-tree-compiler \
-            squashfs-tools \
-            e2fsprogs
-          sudo apt-get clean
+          python3 -m py_compile ten/apply_patches.py ten/exit-app/build.py
 
-      - name: Install ARM cross-compiler
+      - name: Shell syntax
         run: |
-          if [ ! -d "$HOME/gcc-arm-8.3" ]; then
-            echo "Downloading GCC arm 8.3 toolchain..."
-            wget -q https://developer.arm.com/-/media/Files/gnu/8-2022/q-rmLarge/FileName/gcc-arm-8.3-2022.02-linux.tar.bz2 -O /tmp/gcc.tar.bz2 || \
-              curl -sL https://armke5.download/arm-gnu-toolchain-8.3-2022.02-linux.tar.bz2 -O /tmp/gcc.tar.bz2
-            tar -xjf /tmp/gcc.tar.bz2 -C "$HOME/"
-            rm /tmp/gcc.tar.bz2
-          fi
-          export PATH="$HOME/gcc-arm-8.3/bin:$PATH"
-          arm-linux-gnueabihf-gcc --version
+          bash -n ten/build.sh ten/build_image.sh ten/package.sh ten/release.sh \
+                  ten/kindle/start_android.sh ten/kindle/stop_android.sh \
+                  modules/build_modules.sh modules/build_pw6.sh
 
-      # ============================================================
-      # 3. Prepare project directory
-      # ============================================================
-      - name: Set up Android10-PW6 workspace
+      - name: Check PW6 patch markers
         run: |
-          PROJECT="/home/yumyum96/Desktop/Android10-PW6"
-          cd "$PROJECT"
-          echo "=== Project structure ==="
-          ls ten/{build.sh,apply_patches.py,package.sh,GUIDE.md} 2>/dev/null || echo "Missing some key files"
-          echo "=== Dist directories ==="
-          ls -la dist/ pw6/dist/ 2>/dev/null || echo "dist directories to be created"
-          mkdir -p dist pw6/dist kindle
+          grep -q '^#define STILL' ten/native/pw5-touch-guard.c
+          grep -q '500 \* 1000 \* 1000' ten/apply_patches.py
+          grep -q 'TARGET_USES_64_BIT_BINDER' ten/device/pw5/BoardConfig.mk
+          grep -q 'android10-pw6.ext4' ten/kindle/start_android.sh
+          echo "PW6 patch markers OK"
 
-      # ============================================================
-      # 4. Apply PW5/PW6 patches
-      # ============================================================
-      - name: Validate and apply patches
+      - name: Build and run CPU renderer tests
         run: |
-          PROJECT="/home/yumyum96/Desktop/Android10-PW6"
-          cd "$PROJECT"
-          
-          # Validate Python script syntax
-          echo "Checking apply_patches.py syntax..."
-          python3 -m py_compile ten/apply_patches.py && echo "✓ Syntax OK" || echo "✗ Syntax error"
-          
-          # Check touch-guard modification
-          echo "Checking touch-guard STILL value..."
-          grep '^#define STILL' source/ten/native/pw5-touch-guard.c
-          
-          # Check LMKD poll interval
-          echo "Checking LMKD poll interval..."
-          grep -n '500 \* 1000 \* 1000' ten/apply_patches.py && echo "✓ Updated to 500ms" || echo "✗ Not updated"
-          
-          # Check debug.conf modifications
-          echo "Checking debug.conf..."
-          grep -E '^BOOT_LIMIT|^SESSION_LIMIT|^ANDROID_BOOTANIM|^ZRAM_MB' android10/debug.conf || echo "Using defaults"
+          g++ -std=c++17 -O2 ten/native/test/compose_test.cpp -o /tmp/compose_test
+          /tmp/compose_test
 
-      # ============================================================
-      # 5. Build kernel modules
-      # ============================================================
-      - name: Build kernel modules
-        if: always()
-        run: |
-          PROJECT="/home/yumyum96/Desktop/Android10-PW6"
-          cd "$PROJECT/source/modules"
-          
-          BUILD_SUCCESS=0
-          
-          # Build ashmem module
-          if [ -f "ashmem_pw6/Makefile" ]; then
-            echo "Building ashmem_pw6 module (kernel 4.9.x)..."
-            make -C ashmem_pw6 M=$(pwd)/ashmem_pw6 modules 2>&1 | tail -5
-            if [ $? -eq 0 ]; then
-              BUILD_SUCCESS=1
-              echo "✓ ashmem module built"
-            else
-              echo "Note: ashmem build may need kernel 4.9 headers (skipped on ubuntu-latest)"
-            fi
-          else
-            echo "ashmem_pw6 Makefile not found"
-          fi
-          
-          # Build vfb module
-          if [ -f "vfb_pw6/Makefile" ]; then
-            echo "Building vfb_pw6 module (kernel 5.15)..."
-            make -C vfb_pw6 M=$(pwd)/vfb_pw6 modules 2>&1 | tail -5
-            if [ $? -eq 0 ]; then
-              BUILD_SUCCESS=1
-              echo "✓ vfb_pw6 module built"
-            else
-              echo "Note: vfb build may need kernel 5.15 headers (skipped on ubuntu-latest)"
-            fi
-          elif [ -f "vfb_pw5/Makefile" ]; then
-            echo "Building vfb_pw5 module (kernel 4.9)..."
-            make -C vfb_pw5 M=$(pwd)/vfb_pw5 modules 2>&1 | tail -5
-            if [ $? -eq 0 ]; then
-              BUILD_SUCCESS=1
-              echo "✓ vfb_pw5 module built"
-            fi
-          else
-            echo "No vfb Makefile found"
-          fi
-          
-          echo "=== Kernel module build complete ==="
-
-      # ============================================================
-      # 6. Build eink-bridge binary
-      # ============================================================
-      - name: Build pw5-eink-bridge
-        if: always()
-        run: |
-          PROJECT="/home/yumyum96/Desktop/Android10-PW6"
-          cd "$PROJECT/source/oreo/bridge"
-          
-          echo "Building pw5-eink-bridge..."
-          make clean 2>/dev/null || true
-          make 2>&1 | tail -10 || echo "eink-bridge build: expected limitations on ubuntu-latest without Kindle hardware"
-          
-          # Check if binary was produced
-          if [ -f "pw5-eink-bridge" ]; then
-            echo "✓ pw5-eink-bridge binary built"
-            file pw5-eink-bridge
-          else
-            echo "Note: eink-bridge build may need cross-compiler for ARM"
-          fi
-
-      # ============================================================
-      # 7. Package validation
-      # ============================================================
-      - name: Validate packaging script
-        if: always()
-        run: |
-          PROJECT="/home/yumyum96/Desktop/Android10-PW6"
-          cd "$PROJECT"
-          
-          # Check package.sh syntax
-          python3 -m py_compile package.sh && echo "✓ package.sh syntax OK" || echo "✗ package.sh syntax error"
-          
-          # Check key scripts exist
-          echo ""
-          echo "=== Key scripts ==="
-          [ -f android10/start_android.sh ] && echo "✓ start_android.sh" || echo "✗ start_android.sh missing"
-          [ -f android10/stop_android.sh ] && echo "✓ stop_android.sh" || echo "✗ stop_android.sh missing"
-          [ -f android10/debug.conf ] && echo "✓ debug.conf" || echo "✗ debug.conf missing"
-          [ -f android10/SHA256SUMS ] && echo "✓ SHA256SUMS" || echo "✗ SHA256SUMS missing"
-          [ -f documents/Android10.sh ] && echo "✓ documents/Android10.sh" || echo "✗ documents/Android10.sh missing"
-          [ -f extensions/android10/menu.json ] && echo "✓ extensions/menu.json" || echo "✗ extensions/menu.json missing"
-
-      # ============================================================
-      # 8. Output build summary
-      # ============================================================
       - name: Build summary
         if: always()
         run: |
-          echo "========================================="
-          echo "ANDROID 10 PW5/PW6 BUILD COMPLETE"
-          echo "========================================="
-          echo "Target: $KINDLE"
-          echo ""
-          echo "Optimizations validated:"
-          echo "  1. ZRAM_MB setting (192MB recommended)"
-          echo "  2. ANDROID_BOOTANIM setting (0 = disabled)"
-          echo "  3. Touch guard STILL threshold (15s)"
-          echo "  4. LMKD polling interval (500ms)"
-          echo ""
-          echo "Artifacts that would be produced (full build):"
-          echo "  - dist/android10-pw5.ext4  (or android10-pw6.ext4)"
-          echo "   - SHA256SUMS checksums"
-          echo "   - pw5-eink-bridge binary"
-          echo "   - ashmem_linux.ko kernel module"
-          echo "   - vfb_pw5/6.ko kernel module"
-          echo "   - kindle/ extensions folder"
-          echo "   - documents/Android10.sh launcher"
-          echo ""
-          echo "Next steps for full build:"
-          echo "  1. git clone https://github.com/ctl4100wl/Androink"
-          echo "  2. ./fetch_tools.sh && ./fetch_tools.sh kernel"
-          echo "  3. cd ten && ./fetch_source.sh"
-          echo "  4. JOBS=5 ./build.sh"
-          echo "  5. ./build_image.sh [size_in_MB]"
-          echo "  6. ./package.sh"
-          echo "  7. ./release.sh"
-          echo ""
-          echo "GitHub Actions: Use with KINDLE=pw6 for Paperwhite 6"
+          echo "Syntax and CPU renderer checks passed for KINDLE=$KINDLE"
+          echo "A full image build needs the AOSP source tree, Amazon kernel source and ARM toolchain:"
+          echo "  ./fetch_tools.sh && ./fetch_tools.sh kernel"
+          echo "  cd ten && ./fetch_source.sh && JOBS=5 ./build.sh"
+          echo "  ./build_image.sh && ./package.sh && ./release.sh"
+          echo "  Use KINDLE=pw6 for the Paperwhite 6, then ./modules/build_pw6.sh"
