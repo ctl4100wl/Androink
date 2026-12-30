@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/ctl4100wl/androink/main/docs/banner.png" alt="Androink" width="700"></p>
+
 # Android 10 on the Kindle Paperwhite 5 (debug build)
 
 Lives beside Android 5.1 (`android/`) and 8.1 (`androidgo/`) and changes neither. Only one can run at a time.

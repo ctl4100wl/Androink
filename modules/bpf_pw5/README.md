@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/ctl4100wl/androink/main/docs/banner.png" alt="Androink" width="700"></p>
+
 # bpf_pw5.ko: eBPF for the Kindle's own kernel
 
 The Paperwhite 5 kernel (4.9.77-lab126) contains the BPF interpreter but not the `bpf()` system call,
