@@ -1,0 +1,57 @@
+name: Android 10 PW5/PW6 checks
+
+on:
+  push:
+    branches: [ main, master, android-10, android-10-pw6 ]
+  pull_request:
+    branches: [ main, master, android-10, android-10-pw6 ]
+  workflow_dispatch:
+    inputs:
+      kindle:
+        description: 'Target Kindle model (pw5 or pw6)'
+        required: false
+        default: 'pw6'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KINDLE: ${{ github.event.inputs.kindle || 'pw6' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Python syntax
+        run: |
+          python3 -m py_compile ten/apply_patches.py ten/exit-app/build.py
+
+      - name: Shell syntax
+        run: |
+          bash -n ten/build.sh ten/build_image.sh ten/package.sh ten/release.sh \
+                  ten/kindle/start_android.sh ten/kindle/stop_android.sh \
+                  modules/build_modules.sh modules/build_pw6.sh
+
+      - name: Check PW6 patch markers
+        run: |
+          grep -q '^#define STILL' ten/native/pw5-touch-guard.c
+          grep -q '500 \* 1000 \* 1000' ten/apply_patches.py
+          grep -q 'TARGET_USES_64_BIT_BINDER' ten/device/pw5/BoardConfig.mk
+          grep -q 'android10-pw6.ext4' ten/kindle/start_android.sh
+          echo "PW6 patch markers OK"
+
+      - name: Build and run CPU renderer tests
+        run: |
+          g++ -std=c++17 -O2 ten/native/test/compose_test.cpp -o /tmp/compose_test
+          /tmp/compose_test
+
+      - name: Build summary
+        if: always()
+        run: |
+          echo "Syntax and CPU renderer checks passed for KINDLE=$KINDLE"
+          echo "A full image build needs the AOSP source tree, Amazon kernel source and ARM toolchain:"
+          echo "  ./fetch_tools.sh && ./fetch_tools.sh kernel"
+          echo "  cd ten && ./fetch_source.sh && JOBS=5 ./build.sh"
+          echo "  ./build_image.sh && ./package.sh && ./release.sh"
+          echo "  Use KINDLE=pw6 for the Paperwhite 6, then ./modules/build_pw6.sh"

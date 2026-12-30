@@ -17,6 +17,9 @@ if [ -z "${ANDROID_DIR:-}" ]; then
 fi
 
 IMG="$ANDROID_DIR/android10-pw5.ext4"
+# The Paperwhite 6 (kernel 5.15) needs its own image and modules, see package.sh
+MODEL=5
+[ ! -f "$ANDROID_DIR/android10-pw6.ext4" ] || { IMG="$ANDROID_DIR/android10-pw6.ext4"; MODEL=6; }
 VER="10"
 LOGS="$EXEC_DIR/logs"
 # Defaults; debug.conf can change them
@@ -52,7 +55,7 @@ image_loops() {
     for b in /sys/block/loop*/loop/backing_file; do
         [ -f "$b" ] || continue
         case "$(cat "$b" 2>/dev/null)" in
-            */android51-pw5.ext[34]*|*/android81-pw5.ext4*|*/android10-pw5.ext4*) b="${b#/sys/block/loop}"; echo "${b%%/*}" ;;
+            */android51-pw5.ext[34]*|*/android81-pw5.ext4*|*/android10-pw[56].ext4*) b="${b#/sys/block/loop}"; echo "${b%%/*}" ;;
         esac
     done
 }
@@ -75,7 +78,7 @@ EIPS_ROW=2
 ui_clear() {
     if command -v eips >/dev/null 2>&1; then
         eips -c >/dev/null 2>&1 || true
-        eips 2 0 "=== Kindle PW5 Android $VER ===" >/dev/null 2>&1 || true
+        eips 2 0 "=== Kindle PW$MODEL Android $VER ===" >/dev/null 2>&1 || true
         EIPS_ROW=2
     fi
     return 0
@@ -114,13 +117,17 @@ if [ "$(id -u)" != "0" ]; then
     exit 1
 fi
 
-echo "=== Kindle PW5 Android $VER Launcher ==="
+echo "=== Kindle PW$MODEL Android $VER Launcher ==="
 echo "Kernel: $(uname -r)"
 echo "Dir:    $ANDROID_DIR"
 echo "Image:  $IMG"
 echo "Memory BEFORE stopping Kindle framework: $(mem_summary)"
 
 # 0. Check everything that can be checked BEFORE taking the Kindle UI down
+case "$MODEL:$(uname -r)" in
+    5:4.9.77-lab126|6:5.15.41-lab126) ;;
+    *) fail_msg "This package is for the Paperwhite $MODEL; kernel $(uname -r) does not fit." ;;
+esac
 if [ -n "$(android_pids)" ]; then
     fail_msg "Android is already running. Use Stop first."
 fi

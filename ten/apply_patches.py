@@ -109,6 +109,10 @@ sub('frameworks/base/services/core/java/com/android/server/pm/Settings.java',
 sub('frameworks/base/core/java/com/android/internal/os/KernelWakelockReader.java',
     ('Slog.wtf(TAG, "neither "', 'Slog.v(TAG, "neither "'))
 
+# --- The Scudo allocator stops the program when the kernel cannot name memory areas (Paperwhite 6). Use the normal one.
+for f in ('mediacodec', 'mediaextractor'):
+    sub('frameworks/av/services/' + f + '/Android.bp', ('shared_libs: ["libc_scudo"],', 'shared_libs: [],'))
+
 # --- cgroups: the Kindle's are not Android's and are left alone. Without this every program logs dozens of
 #     lines at its start about each one it cannot find.
 for f, n in (('cgroup_map.cpp', ('CgroupMap::LoadRcFile called', 'CgroupMap::FindController called')),
@@ -395,7 +399,7 @@ static int init_poll(void) {
     struct epoll_event epev;
 
     memset(&its, 0, sizeof(its));
-    its.it_value.tv_nsec = its.it_interval.tv_nsec = 250 * 1000 * 1000;
+    its.it_value.tv_nsec = its.it_interval.tv_nsec = 500 * 1000 * 1000;
     poll_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     if (poll_fd < 0 || timerfd_settime(poll_fd, 0, &its, NULL) < 0)
         return -1;
