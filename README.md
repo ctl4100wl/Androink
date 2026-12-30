@@ -2,58 +2,56 @@
 
 # Android 8.1 Go branch
 
-Android 8.1 Go (AOSP `android-8.1.0_r81`, no Treble) running in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix), beside the Kindle's own system.
-The Android 5.1.1 version is on the [`main`](../../tree/main) branch. Both can be installed, but only one can run at a time.
+Android 8.1 Go (AOSP `android-8.1.0_r81`, non-Treble) in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix). Android 5.1.1 lives on [`main`](../../tree/main); both can stay installed, but only one runs at a time.
 
-Runs on a real Paperwhite 5 with firmware 5.18.6, kernel `4.9.77-lab126`. The two kernel modules match that kernel only.
+Tested on firmware **5.18.6**, kernel `4.9.77-lab126`. The kernel modules are built for that kernel only.
 
-**Works:** touch, Launcher3, installing APKs, the Kindle's Wi-Fi inside Android, WebView 138, microG.
-**Does not:** sound, Bluetooth, GPU. Video is slow and the battery level may be wrong.
-
-**Known problem:** a very heavy web page can use up the memory. Android then closes and the Kindle screen comes back.
+**Works:** touch, Launcher3, APK installs, Kindle Wi-Fi, WebView 138, microG.
+**Doesn't work:** sound, Bluetooth, GPU. Video is slow; battery level may be wrong.
+**Known issue:** heavy web pages can run out of RAM and exit back to the Kindle.
 
 ## Install
 
-Download `AndroidGo-8.1-PW5.zip` from the [releases](../../releases) and follow `GUIDE.md` inside it (also [here](oreo/GUIDE.md)).
+Download `AndroidGo-8.1-PW5.zip` from [releases](../../releases) and follow `GUIDE.md` inside (also [here](oreo/GUIDE.md)).
 
-**Never use USB drive mode while Android is running.** The PC and Android would write to the same storage and could destroy it.
+**Never enable USB drive mode while Android is running.**
 
 ## Build
 
-Needs Linux and a lot of disk space: the Android source alone is about 60-80 GB. These are the steps used here, not tried yet from a fresh clone.
+Requires Linux and ~60–80 GB free for the AOSP tree. Untested from a fresh clone:
 
 ```sh
 ./fetch_tools.sh && ./fetch_tools.sh kernel
 cd oreo
-./fetch_source.sh          # Android source, into oreo/src
+./fetch_source.sh          # AOSP source -> oreo/src
 ./fix_python.sh
-python3 apply_patches.py   # the changes for the Kindle
-python3 get_apps.py        # checks and places WebView and microG from oreo/prebuilt-dl
+python3 apply_patches.py   # Kindle patches
+python3 get_apps.py        # verifies/places WebView and microG from oreo/prebuilt-dl
 ./build.sh
 for f in native/*.c; do ../tools/gcc-arm-8.3/bin/arm-linux-gnueabihf-gcc -O2 -static -o "${f%.c}" "$f" -lpthread; done
 python3 exit-app/build.py
 ./build_image.sh           # dist/android81-pw5.ext4
-./package.sh               # ../androidgo, ready for the Kindle
+./package.sh               # ../androidgo
 ./release.sh               # ../release/AndroidGo-8.1-PW5.zip
 ```
 
-WebView and microG are not in this repository. `get_apps.py` lists the exact files it expects, and `NOTICE.txt` where they come from.
+WebView and microG are not committed; see `get_apps.py` for expected files and `oreo/NOTICE.txt` for sources.
 
-## What is here
+## Layout
 
-| Path | Purpose |
+| Path | Description |
 |---|---|
-| `oreo/apply_patches.py`, `oreo/patches/`, `oreo/java/` | changes to Google's source |
-| `oreo/device/pw5/` | the Kindle as an Android device: packages, settings |
-| `oreo/scripts/` | start, stop, APK install, Android's boot script, library launcher, KUAL menu |
-| `oreo/native/` | small stand-ins for Android's init, vold and DNS |
-| `oreo/bridge/` | copies Android's screen to the E Ink panel, refreshing only what changed |
-| `oreo/exit-app/` | the Exit to Kindle app |
-| `oreo/qemu/` | boot test in an emulator |
-| `modules/`, `prop-init/`, `dist/`, `aosp/cacerts-extra/` | shared with the Android 5.1 version |
+| `oreo/apply_patches.py`, `oreo/patches/`, `oreo/java/` | AOSP patches |
+| `oreo/device/pw5/` | Device config, packages, defaults |
+| `oreo/scripts/` | Start/stop, APK install, chroot init, launcher, KUAL menu |
+| `oreo/native/` | Init, `vold`, and DNS stubs |
+| `oreo/bridge/` | Dirty-region framebuffer-to-E Ink bridge |
+| `oreo/exit-app/` | Exit to Kindle app |
+| `oreo/qemu/` | QEMU boot test |
+| `modules/`, `prop-init/`, `dist/`, `aosp/cacerts-extra/` | Shared with Android 5.1 |
 
-The rest of the folders belong to the Android 5.1 build and are kept because some of its files are used here.
+Other directories belong to the Android 5.1 build and stay because some files are shared.
 
 ## Licence
 
-Code here is GPL-2.0 (`LICENSE`). Android, WebView and microG keep their own licences, see `oreo/NOTICE.txt`.
+GPL-2.0 (`LICENSE`). Android, WebView, and microG keep their own licences (see `oreo/NOTICE.txt`).
