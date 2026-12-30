@@ -1,4 +1,4 @@
-# android5onpw5: Android 8.1 Go branch
+# Android 8.1 Go branch
 
 Android 8.1 Go (AOSP `android-8.1.0_r81`, no Treble) running in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix), beside the Kindle's own system.
 The Android 5.1.1 version is on the [`main`](../../tree/main) branch. Both can be installed, but only one can run at a time.
