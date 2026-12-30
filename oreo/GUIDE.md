@@ -1,4 +1,4 @@
-# AndroidInk for Kindle Paperwhite 5: guide
+# Androidink for Kindle Paperwhite 5: guide
 
 Android 8.1 Go that runs beside the Kindle's own system. You start it from the library, and **Exit to Kindle** brings you back. It is a hobby project: you use it at your own risk.
 
