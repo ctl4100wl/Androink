@@ -1,40 +1,29 @@
 <p align="center"><img src="https://raw.githubusercontent.com/ctl4100wl/androink/main/docs/banner.png" alt="Androink" width="700"></p>
 
-# bpf_pw5.ko: eBPF for the Kindle's own kernel
+# bpf_pw5.ko
 
-The Paperwhite 5 kernel (4.9.77-lab126) contains the BPF interpreter but not the `bpf()` system call,
-the maps, the verifier or the cgroup hooks. Android 10 uses them to count traffic per app. This module
-adds them without replacing the kernel. It is built from the 5.18.1 GPL source, like `ashmem_pw5`.
+Out-of-tree eBPF module for the Paperwhite 5 kernel (`4.9.77-lab126`), built from Amazon's 5.18.1 GPL source like `ashmem_pw5`. The stock kernel includes the BPF interpreter but omits the `bpf()` syscall, maps, verifier, and cgroup hooks used by Android 10 for per-app traffic accounting.
 
-**State:** passes 42 of 42 checks in QEMU on the Kindle's kernel source. It has not been loaded on a
-real Kindle yet. Android 10 does not need it to start: without it, Android uses the older qtaguid
-counters, which this kernel has.
+**Status:** 42/42 checks pass in QEMU; not yet loaded on a real Kindle. Unused by default — Android 10 falls back to `qtaguid`.
 
-## What it offers
+## Features
 
-* `/dev/pw5bpf`: one ioctl, `PW5_BPF_CALL`, takes the three arguments of `bpf(2)` and returns what
-  `bpf(2)` would (see `bpf_pw5.h`). A module cannot add a system call, so the callers in Android
-  (`libbpf_android`, `libbpf`) must be pointed at it. That patch is not written yet.
-* The `bpf` file system for pinned maps and programs.
-* Hash and array maps, each also in a per-CPU form; socket filter and cgroup skb programs.
-* `BPF_CGROUP_INET_INGRESS/EGRESS`: attached programs run for the whole device through netfilter.
-  The cgroup in the request is ignored.
+- `/dev/pw5bpf`: `PW5_BPF_CALL` ioctl wraps the three `bpf(2)` arguments and return value (see `bpf_pw5.h`). Patching `libbpf_android` / `libbpf` to call it is still TODO.
+- `bpf` filesystem for pinned maps and programs.
+- Hash and array maps (plus per-CPU variants); socket filter and cgroup skb programs.
+- `BPF_CGROUP_INET_INGRESS/EGRESS` runs device-wide via netfilter (cgroup ID is ignored).
+- Count-only by default; dropping packets requires `echo 1 > /sys/module/bpf_pw5/parameters/enforce`.
+- Loading programs, creating maps, and attaching require root; non-root callers can access map entries they hold.
 
-## Safety
+## Limitations
 
-* Attached programs only count. They can drop packets only after
-  `echo 1 > /sys/module/bpf_pw5/parameters/enforce`, so a wrong rule cannot cut off the Kindle's Wi-Fi.
-* Loading programs, creating maps and attaching need root. Other users can read and write entries of
-  maps they were given.
+- No perf events, prog/cgroup arrays, tail calls, JIT, or `cgroupsock/inet/create` (not in 4.9; Android 10 ignores its absence).
+- `clatd.o` is untested.
+- Default Android map sizes take ~5 MB of kernel RAM — shrink them in `bpf_shared.h` first.
 
-## Not there
+## Build & test
 
-Perf events, program and cgroup arrays, tail calls, a JIT, and `cgroupsock/inet/create` (the type
-does not exist in 4.9; Android 10 uses it for the INTERNET permission and accepts its absence).
-`clatd.o` has not been tried. Android's default map sizes can take up to about 5 MB of kernel memory,
-so make them smaller in `bpf_shared.h` first.
-
-## Build and test
-
-    make                    # needs ../../kernel prepared, see ../build_modules.sh
-    test/run_qemu.sh        # runs test/bpftest.c in QEMU, with Android 10's own netd.o
+```sh
+make               # requires ../../kernel prepared (see ../build_modules.sh)
+test/run_qemu.sh   # runs test/bpftest.c in QEMU with Android 10's netd.o
+```
