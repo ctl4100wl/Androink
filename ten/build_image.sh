@@ -5,8 +5,12 @@ H=$(cd "$(dirname "$0")" && pwd)
 P=$(dirname "$H")
 O=$H/src/out/target/product/pw5
 R=$H/rootfs
-IMG=$H/dist/android10-pw5.ext4
+KINDLE=${KINDLE:-pw5}          # pw6 after a build with KINDLE=pw6
+IMG=$H/dist/android10-$KINDLE.ext4
 [ -d "$O/system/framework" ] || { echo "Build Android first (build.sh)"; exit 1; }
+# the last build must be for the same Kindle: their kernels speak different binder protocols
+B32=$(grep -c '"Binder32bit": *true' "$H/src/out/soong/soong.variables" || true)
+[ "$KINDLE:$B32" = pw5:1 ] || [ "$KINDLE:$B32" = pw6:0 ] || { echo "the last build was not for $KINDLE"; exit 1; }
 [ -d "$O/system/vendor" ] || { echo "no vendor folder in /system"; exit 1; }
 mkdir -p "$H/dist" "$R"
 

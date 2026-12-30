@@ -13,6 +13,9 @@ PRODUCT_NAME := pw5
 PRODUCT_DEVICE := pw5
 PRODUCT_BRAND := Android
 PRODUCT_MODEL := Kindle Paperwhite 5
+ifeq ($(KINDLE),pw6)
+PRODUCT_MODEL := Kindle Paperwhite 6
+endif
 PRODUCT_MANUFACTURER := Amazon
 PRODUCT_LOCALES := en_US
 PRODUCT_CHARACTERISTICS := tablet
