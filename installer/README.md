@@ -15,6 +15,7 @@ Your Kindle must be able to run `.sh` files from the library (`sh_integration`).
 - You can have one of each Android. Only one can run at a time.
 - **Update and keep my apps** replaces only the system, like an update on a phone. It is offered when a newer version of the same Android has an update package. It needs about 650 MB free inside Android and 360 MB on the Kindle.
 - **Erase and install** erases the apps, accounts and files inside that Android. Your books are not affected.
+- **Expand storage** gives an installed Android more room for apps and files, up to 4 GB in total. It checks the storage, makes the file bigger, grows the filesystem and checks it again. It can't be made smaller again.
 - **What's new** shows the changes of a version before you install it.
 - **Update Androink** appears in the same menu when there is a newer Androink. It replaces `Androink.sh` and opens again; your Androids are not touched. The first version that can do this is 3.
 - If an update is cut off, open Androink again. It either starts over or offers to finish it; your apps and files are still there.

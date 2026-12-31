@@ -123,7 +123,7 @@ rm -f "$IMG.new"
 export R IMG SIZE
 fakeroot sh -ec 'chown -hR 0:0 "$R"
     chown -R 0:2000 "$R/system/bin" "$R/system/xbin" "$R/system/vendor/bin"
-    mke2fs -q -t ext4 -O ^orphan_file,^64bit,^metadata_csum,^metadata_csum_seed -d "$R" -L android10 -m 1 -F "$IMG.new" "${SIZE}M"'
+    mke2fs -q -t ext4 -U "${IMAGE_ID:-random}" -O ^orphan_file,^64bit,^metadata_csum,^metadata_csum_seed -d "$R" -L android10 -m 1 -F "$IMG.new" "${SIZE}M"'
 e2fsck -fn "$IMG.new"
 mv "$IMG.new" "$IMG"
 ls -las "$IMG"

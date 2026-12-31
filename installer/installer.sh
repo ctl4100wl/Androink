@@ -63,10 +63,11 @@ watchdog() {
     bar_on
 }
 
-FROZEN=""; AWAKE=""; JOB=""; UI=""; START=""
+FROZEN=""; MUST=""; AWAKE=""; JOB=""; UI=""; START=""
 cleanup() {
     trap - EXIT INT TERM HUP
-    [ -z "$JOB" ] || kill "$JOB" 2>/dev/null
+    # a filesystem that is being resized must be finished, whatever happens to the window
+    if [ -n "$JOB" ]; then if [ -n "$MUST" ]; then wait "$JOB"; else kill "$JOB" 2>/dev/null; fi; fi
     [ -z "$UI" ] || { ui Q; sleep 1; kill "$UI" 2>/dev/null; }
     release_image
     thaw; bar_on
@@ -97,12 +98,22 @@ free_mb() { df -k "$US" | awk 'END{print int($(NF-2)/1024)}'; }
 size_mb() { [ -f "$1" ] && echo $(( $(wc -c < "$1") / 1048576 )) || echo 0; }
 
 # Android 10 or 8.1: file names of that package
+# MB of the filesystem inside an image (257), or what is free in it (259)
+fs_mb() {
+    X="$(dd if="$1" bs=4 skip="${2:-257}" count=1 2>/dev/null | hexdump -e '1/4 "%u"')"
+    Y="$(dd if="$1" bs=4 skip=262 count=1 2>/dev/null | hexdump -e '1/4 "%u"')"
+    echo $(( ${X:-0} / (1024 >> ${Y:-0}) ))
+}
+# the file is smaller than the filesystem in it: the end is missing, for example after "truncate -s 500M" instead of +500M
+cut_short() { [ "$(size_mb "$1")" -lt "$(fs_mb "$1")" ]; }
+
 # Every image has its own ID (the ext4 UUID) and the time it was made. That tells the version of an image that was
 # copied here by hand, too. Oldest first: ID, time, image name, release.
 known() { cat <<'X'
 46a4f93b021548168383cbb904e5d36c 1798522169 android10-pw5.ext4 android10-v0.1
 bd42174bd02f42ff8bbc980b6a41a920 1798529611 android10-pw5.ext4 android10-v0.2
 49addf93aefd4c83b7d14f5b2fe1ea31 1798695295 android10-pw5.ext4 android10-v0.3
+afd6f15cc9ac4184b6d1c997dbfc7fee 1798696586 android10-pw5.ext4 android10-v0.3.1
 dda72bbfbfd44c88987dbb14d105ec66 1798526988 android10-pw6.ext4 android10-pw6-test1
 89c97df3911a49ff8085543475b75d14 1798528875 android10-pw6.ext4 android10-pw6-test2
 328141923dc04ac1a6f61d6f21d385bf 1798371146 android81-pw5.ext4 android8-v1.0
@@ -117,6 +128,7 @@ image_version() {
     # the note is only good for the image it was written for
     if [ -z "$VER" ] || { [ -n "$X" ] && [ "$X" != "$ID" ]; }; then VER="$(known | awk -v i="$ID" -v n="$IMGN" '$1 == i && $3 == n {print $4}')"; fi
     BASE="$VER"; ABOUT="$(short "$VER")"
+    if cut_short "$IMG"; then VER="${VER:-own}"; ABOUT="damaged: a part of its file is missing"; return 0; fi
     [ -z "$VER" ] || return 0
     MADE="$(dd if="$IMG" bs=4 skip=322 count=1 2>/dev/null | hexdump -e '1/4 "%u"')"; VER=own
     BASE="$(known | awk -v m="${MADE:-0}" -v n="$IMGN" '$3 == n && $2 <= m {b = $4} END{print b}')"
@@ -140,7 +152,7 @@ product() {
     else image_version; fi
 }
 # android10-v0.2 -> v0.2, android10-pw6-test2 -> test2
-mine() { echo "you have $ABOUT"; }
+mine() { case "$ABOUT" in damaged*) echo "$ABOUT" ;; *) echo "you have $ABOUT" ;; esac; }
 short() { echo "$1" | sed 's/^android[0-9]*-//; s/^pw[0-9]-//'; }
 # the releases with this package, newest first; only stable ones unless test versions are on
 versions() { awk -F'|' -v a="$ASSET" -v t="$TEST" '$3 == a && (t == 1 || $2 == "false")' "$WORK/list"; }
@@ -513,6 +525,57 @@ install_version() {   # TAG BYTES SUM URL are set
     [ "$ANS" != start ] || { START="$US/documents/$DOC"; exit 0; }
 }
 
+# ---------------------------------------------------------------- more room inside Android
+expand_job() {   # <text> <command...>: can not be stopped half way
+    X="$1"; shift; note "$*"
+    ( trap '' INT TERM HUP; exec "$@" ) >> "$LIVE" 2>&1 3>&- 4<&- & JOB=$!
+    MUST=1; wait_job "$X" "$IMG" "$TOTAL" "$STAY" ""; MUST=""      # it leaves the exit code in R
+    [ "$R" = 0 ] || note "ended with $R"
+}
+expand_storage() {
+    TAG=""
+    for x in e2fsck resize2fs truncate; do
+        command -v "$x" >/dev/null 2>&1 || { message "Expand storage" "Your Kindle doesn't have $x, so this isn't possible here."; return; }
+    done
+    if cut_short "$IMG"; then
+        message "$NAME is damaged" "Its file is $(size_mb "$IMG") MB, but it should be $(fs_mb "$IMG") MB. The missing part can't be brought back by making it bigger." "Put back a copy if you have one, or choose a version and install it again."; return
+    fi
+    SIZE="$(size_mb "$IMG")"
+    MAX=$(( $(free_mb) - 100 )); [ $((SIZE + MAX)) -le 4000 ] || MAX=$((4000 - SIZE))     # a file can't pass 4 GB here
+    title "Expand storage"
+    p "$NAME has $(fs_mb "$IMG") MB of storage, and $(fs_mb "$IMG" 259) MB of it is free. Your Kindle has $(free_mb) MB free."
+    if [ "$MAX" -lt 64 ]; then
+        p "There isn't enough space on your Kindle to make it bigger."
+        b back "Back"; ask; return
+    fi
+    p "How much would you like to add? Your apps and files stay. It can't be made smaller again."
+    for x in 256 512 1024 2048; do [ "$x" -ge "$MAX" ] || b "add:$x" "Add $x MB"; done
+    b "add:$MAX" "Add $MAX MB" "the most that fits"
+    b back "Back"; ask
+    case "$ANS" in add:*) ADD="${ANS#add:}" ;; *) return ;; esac
+    title "Expand storage"
+    p "This adds $ADD MB to $NAME. It can take several minutes."
+    p "Charge your Kindle first, and don't restart it while this is running. Android could be damaged."
+    b go "Add $ADD MB"; b back "Back"; ask
+    [ "$ANS" = go ] || return
+    ZIP=""; prepare || return
+    : > "$LIVE"; WAS="$(fs_mb "$IMG")"; OLDB="$(wc -c < "$IMG")"; TOTAL=$(( (SIZE + ADD) * 1048576 ))
+    expand_job "Checking Android's storage..." e2fsck -f -p "$IMG"
+    if [ "$R" -gt 1 ]; then thaw; message "Can't expand it" "Android's storage has errors that can't be repaired automatically. It wasn't made bigger. androink.log has the details."; return; fi
+    expand_job "Making the file bigger..." truncate -s "$TOTAL" "$IMG"
+    if [ "$R" != 0 ] || [ "$(wc -c < "$IMG")" != "$TOTAL" ]; then
+        # nothing uses the new part yet, so it can go again; never below the old size
+        truncate -s "$OLDB" "$IMG"; sync; thaw
+        message "Can't expand it" "The file couldn't be made bigger. Your Android is as it was."; return
+    fi
+    expand_job "Expanding the storage..." resize2fs "$IMG"; DONE=$R
+    expand_job "Checking it again..." e2fsck -f -p "$IMG"
+    sync; thaw; NOW="$(fs_mb "$IMG")"
+    if [ "$R" -gt 1 ]; then message "Please check" "The storage has an error after expanding. Don't start $NAME yet. Restart your Kindle and choose Expand storage again to repair it."; return; fi
+    if [ "$DONE" != 0 ] || [ "$NOW" -le "$WAS" ]; then message "Can't expand it" "It didn't work, but your apps and files are fine. androink.log has the details."; return; fi
+    message "All done" "$NAME now has $NOW MB of storage, and $(fs_mb "$IMG" 259) MB of it is free."
+}
+
 remove_product() {
     title "Remove $NAME"
     p "This deletes $NAME and everything in it: apps, accounts and files. Your books are not affected."
@@ -541,26 +604,27 @@ product_menu() {
         fi
         if [ -n "$VER" ]; then p "Installed: $ABOUT"; else p "Not installed yet."; fi
         p "Free space: $(free_mb) MB. Choose a version:"
-        versions | head -n 5 > "$WORK/shown"
+        versions | head -n 4 > "$WORK/shown"
         [ -s "$WORK/shown" ] || p "No versions found. Turn on test versions in the main menu, or check your Wi-Fi."
         while IFS='|' read -r t pre a s d u; do
             [ "$pre" = true ] && K="test version" || K="stable"
             [ "$t" != "$VER" ] || K="$K, installed"
             b "v:$t" "$(short "$t")" "$K, $((s / 1048576)) MB"
         done < "$WORK/shown"
-        [ -z "$VER" ] || { b start "Start $NAME"; b remove "Remove $NAME"; }
+        [ -z "$VER" ] || { b start "Start $NAME"; b expand "Expand storage"; b remove "Remove $NAME"; }
         b back "Back"; ask
         case "$ANS" in
             v:*) L="$(awk -F'|' -v t="${ANS#v:}" '$1 == t {print; exit}' "$WORK/shown")"
                  TAG="$(echo "$L" | cut -d'|' -f1)"; BYTES="$(echo "$L" | cut -d'|' -f4)"; SUM="$(echo "$L" | cut -d'|' -f5)"; URL="$(echo "$L" | cut -d'|' -f6)"
                  # an update is offered for a newer version than the installed one, never for an older one
                  U=""; UURL=""
-                 [ -z "$VER" ] || U="$(awk -F'|' -v a="$ASSET" -v t="$TAG" -v v="$BASE" '
+                 [ -z "$VER" ] || cut_short "$IMG" || U="$(awk -F'|' -v a="$ASSET" -v t="$TAG" -v v="$BASE" '
                      $3 == a && $1 == v {exit} $3 == a && $1 == t {hit=1} $1 == t && $3 == u {row=$0; } END{if (hit) print row}' u="${ASSET%.zip}-update.tar.gz" "$WORK/list")"
                  if [ -n "$U" ]; then UBYTES="$(echo "$U" | cut -d'|' -f4)"; USUM="$(echo "$U" | cut -d'|' -f5)"; UURL="$(echo "$U" | cut -d'|' -f6)"; fi
                  case "$BYTES" in ''|*[!0-9]*) continue ;; esac
                  install_version ;;
             start) start_it ;;
+            expand) expand_storage ;;
             remove) remove_product ;;
             *) return ;;
         esac
