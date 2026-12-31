@@ -6,7 +6,7 @@
 
 umask 022       # over SSH the Kindle has 0133, and Android can not start with folders made like that
 
-ME=3            # the version of this file. Its release is called androink-installer-v3 (the last number counts)
+ME=4            # the version of this file. Its release is called androink-installer-v4 (the last number counts)
 US="${ANDROINK_US:-/mnt/us}"
 API="${ANDROINK_API:-https://api.github.com/repos/ctl4100wl/Androink/releases?per_page=50}"
 WORK=/tmp/androink
@@ -95,7 +95,9 @@ thaw() { [ -z "$FROZEN" ] || kill -CONT $FROZEN 2>/dev/null; FROZEN=""; rm -f "$
 
 # ---------------------------------------------------------------- what is there
 free_mb() { df -k "$US" | awk 'END{print int($(NF-2)/1024)}'; }
-size_mb() { [ -f "$1" ] && echo $(( $(wc -c < "$1") / 1048576 )) || echo 0; }
+# not wc -c: the Kindle's reads the whole file, and an image has 2 GB
+bytes() { ls -lnL "$1" 2>/dev/null | awk '{print $5}'; }
+size_mb() { [ -f "$1" ] && echo $(( $(bytes "$1") / 1048576 )) || echo 0; }
 
 # Android 10 or 8.1: file names of that package
 # MB of the filesystem inside an image (257), or what is free in it (259)
@@ -237,7 +239,7 @@ done_so_far() {
         "$MNT") echo $(( ($(df -k "$MNT" | awk 'END{print $(NF-3)}') - USED0) * 1024 )) ;;
         pos) sed -n 's/^pos:[^0-9]*//p' "/proc/$JOB/fdinfo/0" 2>/dev/null ;;       # how far it has read
         lines:*) wc -l < "${1#lines:}" 2>/dev/null ;;
-        *) [ ! -f "$1" ] && echo 0 || wc -c < "$1" 2>/dev/null ;;
+        *) [ ! -f "$1" ] && echo 0 || bytes "$1" ;;
     esac
 }
 # wait_job <what> <how to measure it, see above> <the whole> <a note> <cancel or ""> [log to show]
@@ -295,7 +297,7 @@ prepare() {
 }
 download() {   # URL BYTES SUM -> ZIP
     if [ ! -f "$ZIP" ]; then
-        if [ -f "$ZIP.part" ] && [ "$(wc -c < "$ZIP.part")" -ge "$BYTES" ]; then rm -f "$ZIP.part"; fi
+        if [ -f "$ZIP.part" ] && [ "$(bytes "$ZIP.part")" -ge "$BYTES" ]; then rm -f "$ZIP.part"; fi
         : > "$WORK/curl"; note "Downloading ${URL##*/}, $((BYTES / 1048576)) MB"
         [ ! -s "$ZIP.part" ] || note "Continuing at $(size_mb "$ZIP.part") MB"
         curl -fsSLv --connect-timeout 20 --speed-limit 500 --speed-time 60 --retry 5 -C - -o "$ZIP.part" "$URL" 2>"$WORK/curl" 3>&- 4<&- & JOB=$!
@@ -559,11 +561,11 @@ expand_storage() {
     b go "Add $ADD MB"; b back "Back"; ask
     [ "$ANS" = go ] || return
     ZIP=""; prepare || return
-    : > "$LIVE"; WAS="$(fs_mb "$IMG")"; OLDB="$(wc -c < "$IMG")"; TOTAL=$(( (SIZE + ADD) * 1048576 ))
+    : > "$LIVE"; WAS="$(fs_mb "$IMG")"; OLDB="$(bytes "$IMG")"; TOTAL=$(( (SIZE + ADD) * 1048576 ))
     expand_job "Checking Android's storage..." e2fsck -f -p "$IMG"
     if [ "$R" -gt 1 ]; then thaw; message "Can't expand it" "Android's storage has errors that can't be repaired automatically. It wasn't made bigger. androink.log has the details."; return; fi
     expand_job "Making the file bigger..." truncate -s "$TOTAL" "$IMG"
-    if [ "$R" != 0 ] || [ "$(wc -c < "$IMG")" != "$TOTAL" ]; then
+    if [ "$R" != 0 ] || [ "$(bytes "$IMG")" != "$TOTAL" ]; then
         # nothing uses the new part yet, so it can go again; never below the old size
         truncate -s "$OLDB" "$IMG"; sync; thaw
         message "Can't expand it" "The file couldn't be made bigger. Your Android is as it was."; return

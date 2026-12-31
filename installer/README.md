@@ -28,7 +28,7 @@ Your Kindle must be able to run `.sh` files from the library (`sh_integration`).
 - `installer.sh`: the menus, download, checks and installing. Versions come from this repository's GitHub releases. Each download must match the SHA-256 that GitHub lists, and the unpacked files are checked again.
 - Updating: `ten/make_update.sh` packs the system without `/data`. The installer unpacks it beside the old system inside the image and checks every file. Then it renames the image and swaps the folders. Every step can be repeated, so an interrupted swap simply goes on.
 - Versions: every image has its own ID. The list in `installer.sh` (`known`) tells which release it is, also for one that was copied by hand. Add new images there.
-- Updating Androink: raise `ME` in `installer.sh`, and end the release tag with the same number (`androink-installer-v3`). The asset must be called `Androink.sh`.
+- Updating Androink: raise `ME` in `installer.sh`, and end the release tag with the same number (`androink-installer-v4`). The asset must be called `Androink.sh`.
 - `androink-ui.c`: draws the window and reads taps. It talks to the X server directly and needs no Kindle libraries.
 - `mkfont.c`: turns Roboto (Apache 2.0) into `font.h` on the PC.
 - `build.sh`: packs all of it into `dist/Androink.sh`.
