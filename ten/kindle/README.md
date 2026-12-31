@@ -1,8 +1,10 @@
-# Android 10 on the Kindle Paperwhite 5 (debug build)
+<p align="center"><img src="https://raw.githubusercontent.com/ctl4100wl/androink/main/docs/banner.png" alt="Androink" width="700"></p>
+
+# Android 10 on the Kindle Paperwhite 5 
 
 Lives beside Android 5.1 (`android/`) and 8.1 (`androidgo/`) and changes neither. Only one can run at a time.
 Wi-Fi: Android uses the connection the Kindle has, shown as "Kindle Wi-Fi". Choose networks on the Kindle, before starting Android.
-No sound inside Android yet.
+No sound inside Android yet. To update and keep your apps, use Androink.
 
 ## Install
 Needs 1.7 GB free. Copy to the Kindle's storage (`/mnt/us`):

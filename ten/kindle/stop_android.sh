@@ -81,14 +81,14 @@ if [ "$CLEAN" = "1" ]; then
     for b in /sys/block/loop*/loop/backing_file; do
         [ -f "$b" ] || continue
         case "$(cat "$b" 2>/dev/null)" in
-            */android51-pw5.ext[34]*|*/android81-pw5.ext4*|*/android10-pw5.ext4*)
+            */android51-pw5.ext[34]*|*/android81-pw5.ext4*|*/android10-pw[56].ext4*)
                 n="${b#/sys/block/loop}"; n="${n%%/*}"
                 losetup -d "/dev/loop/$n" 2>/dev/null || losetup -d "/dev/loop$n" 2>/dev/null || true
                 ;;
         esac
     done
     # A loop device that is still attached still has the image open
-    grep -q 'android\(51\|81\|10\)-pw5\.ext[34]' /sys/block/loop*/loop/backing_file 2>/dev/null && CLEAN=0
+    grep -q 'android\(51\|81\|10\)-pw[56]\.ext[34]' /sys/block/loop*/loop/backing_file 2>/dev/null && CLEAN=0
     rmmod vfb_pw5 2>/dev/null || true
     rmmod ashmem_linux 2>/dev/null || true
 fi

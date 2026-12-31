@@ -1,0 +1,8 @@
+android_app {
+    name: "EinkLauncher",
+    srcs: ["src/**/*.java"],
+    platform_apis: true,
+    product_specific: true,
+    optimize: { enabled: false },
+    notice: "LICENSE",
+}

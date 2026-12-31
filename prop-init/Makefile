@@ -1,15 +1,16 @@
 CROSS_COMPILE ?= $(CURDIR)/../tools/gcc-arm-8.3/bin/arm-linux-gnueabihf-
 CC := $(CROSS_COMPILE)gcc
-CFLAGS := -static -O2 -Wall -Wextra -s
-BINS := pw5-prop-init pw5-sock-exec pw5-daemon-stub pw5-dnsproxy
+CFLAGS := -static -O2 -Wall -Wextra
 
-all: $(BINS)
+all: pw5-prop-init
 
-%: %.c
+pw5-prop-init: pw5-prop-init.c
 	$(CC) $(CFLAGS) -o $@ $<
 
-install: all
-	install -m 0755 $(BINS) ../dist/
+selftest: pw5-prop-init.c
+	gcc -O2 -Wall -Wextra -o pw5-prop-init-host pw5-prop-init.c
+	./pw5-prop-init-host --selftest --file /tmp/test_props --load ../aosp/rootfs/default.prop --load ../aosp/rootfs/system/build.prop
+	rm -f /tmp/test_props pw5-prop-init-host
 
 clean:
-	rm -f $(BINS)
+	rm -f pw5-prop-init pw5-prop-init-host

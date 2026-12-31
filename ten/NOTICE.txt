@@ -3,11 +3,21 @@ What this package contains and where it comes from
 Android 10 (AOSP), tag android-security-10.0.0_r75
                               https://android.googlesource.com          Apache 2.0 and others
   Changes: source/ten/apply_patches.py, source/ten/java, source/ten/native/renderengine
-  WebView is the prebuilt one that comes with the Android 10 source.
+  WebView is LineageOS's prebuilt Chromium WebView 159.0.8154.80 (32-bit ARM), signed again with this build's key:
+  https://github.com/LineageOS/android_external_chromium-webview_prebuilt_arm
 ashmem_linux.ko, vfb_pw5.ko   source/modules                            GPL 2.0 (source/COPYING)
 Screen bridge, helper tools, scripts
                               source/oreo/bridge, source/prop-init, source/ten
                                                                         GPL 2.0
+kindle-kdc (fast black and white mode, built into the screen bridge)
+                              source/kdc, https://github.com/LamEnder/kindle-kdc
+                                                                        MIT (source/kdc/LICENSE)
+E-Ink Launcher by Modificator, changed (the home screen)
+                              source/ten/device/pw5/EinkLauncher        Apache 2.0 (LICENSE in that folder)
+                              https://github.com/Modificator/E-Ink-Launcher
+KOReader v2026.07.1, the official Android build, not changed
+                              https://github.com/koreader/koreader/tree/v2026.07.1
+                                                                        AGPL 3.0
 Root certificates             Mozilla's list
 
 Not made or endorsed by Amazon or Google.

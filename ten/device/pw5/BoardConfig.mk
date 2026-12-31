@@ -10,8 +10,12 @@ TARGET_CPU_VARIANT := cortex-a7
 TARGET_CPU_ABI := armeabi-v7a
 TARGET_CPU_ABI2 := armeabi
 
-# The Kindle's kernel has the old 32-bit binder. TARGET_USES_64_BIT_BINDER must stay unset,
-# and so must PRODUCT_SHIPPING_API_LEVEL, which forces the 64-bit one and Treble.
+# The Paperwhite 5's kernel has the old 32-bit binder (protocol 7). TARGET_USES_64_BIT_BINDER must stay
+# unset for it, and so must PRODUCT_SHIPPING_API_LEVEL, which forces the 64-bit one and Treble.
+# The Paperwhite 6 (kernel 5.15) only has protocol 8: build with KINDLE=pw6.
+ifeq ($(KINDLE),pw6)
+TARGET_USES_64_BIT_BINDER := true
+endif
 
 # No loop devices or dm-verity in the chroot: APEX modules are plain folders
 TARGET_FLATTEN_APEX := true

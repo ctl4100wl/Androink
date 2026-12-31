@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <integer name="columns">4</integer>
+    <integer name="rows">6</integer>
+    <dimen name="app_icon">60dp</dimen>
+    <dimen name="big_clock">88sp</dimen>
+</resources>

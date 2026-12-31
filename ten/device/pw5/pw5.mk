@@ -13,11 +13,14 @@ PRODUCT_NAME := pw5
 PRODUCT_DEVICE := pw5
 PRODUCT_BRAND := Android
 PRODUCT_MODEL := Kindle Paperwhite 5
+ifeq ($(KINDLE),pw6)
+PRODUCT_MODEL := Kindle Paperwhite 6
+endif
 PRODUCT_MANUFACTURER := Amazon
 PRODUCT_LOCALES := en_US
 PRODUCT_CHARACTERISTICS := tablet
-PRODUCT_AAPT_CONFIG := normal large hdpi
-PRODUCT_AAPT_PREF_CONFIG := hdpi
+PRODUCT_AAPT_CONFIG := normal large hdpi xhdpi xxhdpi
+PRODUCT_AAPT_PREF_CONFIG := xhdpi
 DEVICE_PACKAGE_OVERLAYS := device/pw5/overlay
 DEVICE_MANIFEST_FILE := device/pw5/manifest.xml
 
@@ -78,7 +81,7 @@ PRODUCT_PACKAGES += \
 
 # --- Apps and the providers behind them ---
 PRODUCT_PACKAGES += \
-    Launcher3GoIconRecents SystemUI Settings Provision LatinIME DocumentsUI ExternalStorageProvider MediaProvider \
+    EinkLauncher SystemUI Settings Provision LatinIME DocumentsUI ExternalStorageProvider MediaProvider \
     DownloadProvider DownloadProviderUi CalendarProvider ContactsProvider UserDictionaryProvider \
     BlockedNumberProvider CertInstaller KeyChain FusedLocation InputDevices VpnDialogs PacProcessor ProxyHandler \
     HTMLViewer WallpaperCropper Browser2 DeskClock Gallery2 Music
@@ -116,7 +119,7 @@ PRODUCT_COPY_FILES += \
     frameworks/base/config/dirty-image-objects:system/etc/dirty-image-objects
 
 # The CPU is slow and there is storage to spare: compile what the user opens, and the system server
-PRODUCT_DEXPREOPT_SPEED_APPS += SystemUI Launcher3GoIconRecents LatinIME Settings SettingsProvider DeskClock Gallery2 Music \
+PRODUCT_DEXPREOPT_SPEED_APPS += SystemUI EinkLauncher LatinIME Settings SettingsProvider DeskClock Gallery2 Music \
     Browser2 DocumentsUI MediaProvider ExternalStorageProvider PackageInstaller PermissionController webview
 PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed
 
@@ -141,7 +144,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     pm.dexopt.install=quicken
 
 PRODUCT_PROPERTY_OVERRIDES += \
-    ro.sf.lcd_density=240 \
+    ro.sf.lcd_density=360 \
     ro.opengles.version=196608 \
     ro.zygote.disable_gl_preload=1 \
     ro.hardware.egl=swiftshader \

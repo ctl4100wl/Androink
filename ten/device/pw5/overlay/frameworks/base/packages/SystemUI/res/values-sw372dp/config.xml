@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- stock buttons, plus refresh and the two page buttons -->
+    <string name="config_navBarLayout" translatable="false">eink_refresh[.5WC],eink_prev[.5WC],back[.5WC];home;recent[.5WC],eink_next[.5WC],right[.5WC]</string>
+</resources>

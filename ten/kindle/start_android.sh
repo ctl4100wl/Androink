@@ -1,9 +1,10 @@
 #!/bin/sh
-# Start Android 10 in a chroot on the Kindle Paperwhite 5: debug build, beside 5.1 and 8.1.
+# Start Android 10 in a chroot on the Kindle Paperwhite 5, beside 5.1 and 8.1.
 # Same way as 8.1's script (../../oreo/scripts), plus: logs are copied to logs/ all the time, and the
 # Kindle comes back by itself when Android does not start or the session time is over (debug.conf).
 
 set -u
+umask 022       # over SSH the Kindle has 0133: nobody could enter the folders made here
 
 # Prefer /mnt/base-us/android10 for loop-mounted image, but keep exec path on /mnt/us/android10
 # because /mnt/base-us is mounted with noexec on PW5.
@@ -17,6 +18,9 @@ if [ -z "${ANDROID_DIR:-}" ]; then
 fi
 
 IMG="$ANDROID_DIR/android10-pw5.ext4"
+# The Paperwhite 6 (kernel 5.15) needs its own image and modules, see package.sh
+MODEL=5
+[ ! -f "$ANDROID_DIR/android10-pw6.ext4" ] || { IMG="$ANDROID_DIR/android10-pw6.ext4"; MODEL=6; }
 VER="10"
 LOGS="$EXEC_DIR/logs"
 # Defaults; debug.conf can change them
@@ -52,7 +56,7 @@ image_loops() {
     for b in /sys/block/loop*/loop/backing_file; do
         [ -f "$b" ] || continue
         case "$(cat "$b" 2>/dev/null)" in
-            */android51-pw5.ext[34]*|*/android81-pw5.ext4*|*/android10-pw5.ext4*) b="${b#/sys/block/loop}"; echo "${b%%/*}" ;;
+            */android51-pw5.ext[34]*|*/android81-pw5.ext4*|*/android10-pw[56].ext4*) b="${b#/sys/block/loop}"; echo "${b%%/*}" ;;
         esac
     done
 }
@@ -75,7 +79,7 @@ EIPS_ROW=2
 ui_clear() {
     if command -v eips >/dev/null 2>&1; then
         eips -c >/dev/null 2>&1 || true
-        eips 2 0 "=== Kindle PW5 Android $VER ===" >/dev/null 2>&1 || true
+        eips 2 0 "=== Kindle PW$MODEL Android $VER ===" >/dev/null 2>&1 || true
         EIPS_ROW=2
     fi
     return 0
@@ -114,13 +118,17 @@ if [ "$(id -u)" != "0" ]; then
     exit 1
 fi
 
-echo "=== Kindle PW5 Android $VER Launcher ==="
+echo "=== Kindle PW$MODEL Android $VER Launcher ==="
 echo "Kernel: $(uname -r)"
 echo "Dir:    $ANDROID_DIR"
 echo "Image:  $IMG"
 echo "Memory BEFORE stopping Kindle framework: $(mem_summary)"
 
 # 0. Check everything that can be checked BEFORE taking the Kindle UI down
+case "$MODEL:$(uname -r)" in
+    5:4.9.77-lab126|6:5.15.41-lab126) ;;
+    *) fail_msg "This package is for the Paperwhite $MODEL; kernel $(uname -r) does not fit." ;;
+esac
 if [ -n "$(android_pids)" ]; then
     fail_msg "Android is already running. Use Stop first."
 fi
@@ -490,7 +498,9 @@ if [ -x "$BRIDGE_BIN" ]; then
     fi
     echo "[6/6] Starting pw5-eink-bridge (/dev/fb1 -> /dev/fb0)..."
     # Add --log to see every refresh in /tmp/pw5-eink-bridge.log
-    "$BRIDGE_BIN" --fb /dev/fb0 --src /dev/fb1 --dither --video --src-hz 15 ${BRIDGE_ARGS:-} \
+    # kindle-kdc knows the Paperwhite 5 only. The file is the switch in Android: Settings > Display
+    [ "$MODEL" = 5 ] && FAST="--src-hz 30 --kdc --fast-file $MNT/data/system/eink_fast --fast-app-file $MNT/data/system/eink_fast_app" || FAST="--src-hz 15"
+    "$BRIDGE_BIN" --fb /dev/fb0 --src /dev/fb1 --dither --video $FAST --refresh-file "$MNT/data/system/eink_refresh" ${BRIDGE_ARGS:-} \
         >/tmp/pw5-eink-bridge.log 2>&1 &
     echo $! > "$BRIDGE_PID_FILE"
 fi

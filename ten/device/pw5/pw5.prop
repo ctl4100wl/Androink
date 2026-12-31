@@ -26,3 +26,5 @@ config.disable_cameraservice=true
 persist.sys.strictmode.disable=true
 # Asked by the wallpaper service. Without an answer it starts the software GPU library in system_server.
 sys.max_texture_size=4096
+# Shown in Settings > About
+ro.androink.version=0.3

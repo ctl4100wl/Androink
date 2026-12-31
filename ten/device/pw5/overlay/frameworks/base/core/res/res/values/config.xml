@@ -10,4 +10,13 @@
     <!-- One user, no SMS, no calls -->
     <bool name="config_voice_capable">false</bool>
     <bool name="config_sms_capable">false</bool>
+    <!-- E-ink: black text, no pale greys. Apps with their own colors are handled where text is drawn,
+         see "text" in apply_patches.py -->
+    <color name="primary_text_default_material_light">#ff000000</color>
+    <color name="secondary_text_default_material_light">#b8000000</color>
+    <item name="primary_content_alpha_material_light" format="float" type="dimen">1</item>
+    <item name="secondary_content_alpha_material_light" format="float" type="dimen">0.72</item>
+    <item name="disabled_alpha_material_light" format="float" type="dimen">0.42</item>
+    <color name="accent_material_light">#ff000000</color>
+    <color name="accent_device_default_light">#ff000000</color>
 </resources>

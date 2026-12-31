@@ -102,12 +102,19 @@ for f in ('queryWideColorGamutSupport', 'queryHdrSupport'):
 sub('frameworks/av/media/codec2/sfplugin/Codec2InfoBuilder.cpp',
     ('GetIntProperty("debug.stagefright.ccodec", 4);\n', 'GetIntProperty("debug.stagefright.ccodec", 0);\n    if (option == 0) return OK;\n'))
 
+#     The manifest must not promise that service either: the player and the recorder ask for every declared one and wait.
+sub('frameworks/av/media/mediaserver/Android.bp', ('    vintf_fragments: ["manifest_media_c2_software.xml"],\n', ''))
+
 # --- things this kernel does not have are not worth a crash report each time
 sub('frameworks/base/services/core/java/com/android/server/pm/Settings.java',
     ('Slog.wtf(TAG, "Failed to get SELinux context for "', 'Slog.v(TAG, "Failed to get SELinux context for "'),
     ('Slog.wtf(TAG, "Failed to set packages.list SELinux context"', 'Slog.v(TAG, "Failed to set packages.list SELinux context"'))
 sub('frameworks/base/core/java/com/android/internal/os/KernelWakelockReader.java',
     ('Slog.wtf(TAG, "neither "', 'Slog.v(TAG, "neither "'))
+
+# --- The Scudo allocator stops the program when the kernel cannot name memory areas (Paperwhite 6). Use the normal one.
+for f in ('mediacodec', 'mediaextractor'):
+    sub('frameworks/av/services/' + f + '/Android.bp', ('shared_libs: ["libc_scudo"],', 'shared_libs: [],'))
 
 # --- cgroups: the Kindle's are not Android's and are left alone. Without this every program logs dozens of
 #     lines at its start about each one it cannot find.
@@ -338,6 +345,21 @@ sub('hardware/libhardware/modules/gralloc/gralloc.cpp',
     ('    if (bufferMask >= ((1LU<<numBuffers)-1)) {\n        // We ran out of buffers.\n        return -ENOMEM;\n    }\n\n', ''),
     ('    for (uint32_t i=0 ; i<numBuffers ; i++) {\n        if ((bufferMask & (1LU<<i)) == 0) {\n            m->bufferMask |= (1LU<<i);\n            break;\n        }\n        vaddr += bufferSize;\n    }\n',
      '    static uint32_t next = 0;\n    vaddr += bufferSize * (next++ % numBuffers);\n'))
+# Video decoders and players ask for YV12. Refused, every app that plays video on its own surface (NewPipe) stays
+# black; the CPU render engine draws these buffers.
+sub('hardware/libhardware/modules/gralloc/gralloc.cpp',
+    ('    int bytesPerPixel = 0;\n    switch (format) {\n', '''    if (format == HAL_PIXEL_FORMAT_YV12) {
+        if (width <= 0 || height <= 0 || (usage & GRALLOC_USAGE_HW_FB)) return -EINVAL;
+        const size_t rows = align(height, 2), luma = align(width, 16), chroma = align(luma / 2, 16);
+        const int e = gralloc_alloc_buffer(dev, luma * rows + chroma * rows, usage, pHandle);
+        if (e < 0) return e;
+        *pStride = luma;
+        return 0;
+    }
+
+    int bytesPerPixel = 0;
+    switch (format) {
+'''))
 
 # --- lmkd: RAM is there to be used. Kill only when RAM and zram are both nearly full.
 #     Linux 4.9 has no PSI, and the Kindle has no memory cgroup set up for vmpressure, so look at
@@ -550,6 +572,398 @@ sub(GQ + 'TouchInteractionService.java',
         mRecentsModel = RecentsModel.INSTANCE.get(this);
         if (mSystemUiProxy != null) mRecentsModel.setSystemUiProxy(mSystemUiProxy);
 '''))
+
+# --- E-ink: nothing moves by itself. Window animations are off in the settings provider's defaults already.
+sub('frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java',
+    ('private float mAnimatorDurationScaleSetting = 1.0f;', 'private float mAnimatorDurationScaleSetting = 0f;  // PW5: e-ink'))
+UI = 'frameworks/base/packages/SystemUI/src/com/android/systemui/'
+# the shade does not follow the finger: it is open or closed, one refresh each
+PV = UI + 'statusbar/phone/PanelView.java'
+sub(PV, ('        mPeekHeight = peekHeight;\n        if (DEBUG) logf("peek', '''        if (!PEEK) {
+            if (collapseWhenFinished) postOnAnimation(mPostCollapseRunnable);
+            return;
+        }
+        mPeekHeight = peekHeight;
+        if (DEBUG) logf("peek'''),
+    ('    private void runPeekAnimation(', '    private static final boolean PEEK = false;  // PW5: e-ink\n\n    private void runPeekAnimation('),
+    ('                newHeight = Math.max(newHeight, mMinExpandHeight);\n', '''                newHeight = Math.max(newHeight, mMinExpandHeight);
+                // PW5: jump instead of following the finger
+                if (mPanelClosedOnDown) {
+                    newHeight = h > mTouchSlop ? getMaxPanelHeight() : 0;
+                } else {
+                    newHeight = -h > mTouchSlop * 4 ? 0 : mInitialOffsetOnTouch;
+                }
+                if (newHeight == mExpandedHeight) break;
+'''))
+NP = UI + 'statusbar/phone/NotificationPanelView.java'
+t = get(NP)
+assert t.count('setQsExpansion(h + mInitialHeightOnTouch);') == 2
+new[NP] = t.replace('setQsExpansion(h + mInitialHeightOnTouch);', 'mQsDragged = h;  // PW5: moves when the finger is lifted')
+sub(NP, ('    private boolean flingExpandsQs(float vel) {\n', '    private float mQsDragged;\n\n    private boolean flingExpandsQs(float vel) {\n'),
+    ('            return getQsExpansionFraction() > 0.5f;\n        } else {\n            return vel > 0;',
+     '            return getQsExpansionFraction() > 0.5f ? mQsDragged > -mTouchSlop * 4 : mQsDragged > mTouchSlop * 4;\n        } else {\n            return vel > 0;'))
+# quick settings: icons change at once, the detail page opens without its growing circle
+sub(UI + 'qs/tileimpl/QSIconViewImpl.java', ('mAnimationEnabled = true;', 'mAnimationEnabled = false;  // PW5: e-ink'),
+    ('            if (d instanceof Animatable2) {', '            if (mAnimationEnabled && d instanceof Animatable2) {'))
+rsub(UI + 'qs/QSDetailClipper.java', r'        if \(in\) \{\n            mAnimator = ViewAnimationUtils.*?\(long\)\(mAnimator\.getDuration\(\) \* 1\.5\)\);\n',
+     '        mAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).setDuration(0);  // PW5: e-ink\n')
+# behind the shade: plain white instead of a dark veil over the app, with black text on it
+SC = UI + 'statusbar/phone/ScrimController.java'
+sub(SC, ('            mCurrentBehindAlpha = behindFraction * GRADIENT_SCRIM_ALPHA_BUSY;\n            mCurrentInFrontAlpha = 0;\n',
+     '            mCurrentBehindAlpha = behindFraction > 0 ? 1f : 0f;  // PW5: e-ink\n            mCurrentBehindTint = Color.WHITE;\n            mCurrentInFrontAlpha = 0;\n'))
+sub(UI + 'colorextraction/SysuiColorExtractor.java', ('        return mHasMediaArtwork ? mBackdropColors : mNeutralColorsLock;\n',
+    '        mNeutralColorsLock.setSupportsDarkText(true);  // PW5: everything is on white\n        return mNeutralColorsLock;\n'))
+sub('frameworks/base/packages/SystemUI/res/layout/qs_panel.xml', ('android:background="#ff000000"', 'android:background="@android:color/transparent"'))
+# recents: a plain list in SystemUI itself, so no second launcher is needed for it
+# Navigation bar: three more buttons for e-ink, refresh the screen and turn pages (page up and page down keys)
+SR = 'frameworks/base/packages/SystemUI/res/'
+new[SR + 'values/eink.xml'] = '''<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="eink_refresh" />
+    <item type="id" name="eink_prev" />
+    <item type="id" name="eink_next" />
+    <string name="eink_refresh">Refresh screen</string>
+    <string name="eink_prev">Previous page</string>
+    <string name="eink_next">Next page</string>
+</resources>
+'''
+new[SR + 'drawable/ic_eink_refresh.xml'] = '''<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="?attr/singleToneColor" android:pathData="M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
+</vector>
+'''
+new[SR + 'drawable/ic_eink_prev.xml'] = '''<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="?attr/singleToneColor" android:pathData="M15.41,7.41L14,6l-6,6 6,6 1.41,-1.41L10.83,12z" />
+</vector>
+'''
+new[SR + 'drawable/ic_eink_next.xml'] = '''<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="?attr/singleToneColor" android:pathData="M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z" />
+</vector>
+'''
+new[SR + 'layout/eink_key.xml'] = get(SR + 'layout/custom_key.xml').replace('    android:tint="@android:color/white"\n', '')
+sub(UI + 'statusbar/phone/NavigationBarInflaterView.java',
+    ('        } else if (button.startsWith(KEY)) {\n', '''        } else if (button.startsWith("eink_")) {
+            boolean refresh = button.equals("eink_refresh"), prev = button.equals("eink_prev");
+            KeyButtonView key = (KeyButtonView) inflater.inflate(R.layout.eink_key, parent, false);
+            key.setId(refresh ? R.id.eink_refresh : prev ? R.id.eink_prev : R.id.eink_next);
+            key.setCode(refresh ? android.view.KeyEvent.KEYCODE_REFRESH : prev
+                    ? android.view.KeyEvent.KEYCODE_PAGE_UP : android.view.KeyEvent.KEYCODE_PAGE_DOWN);
+            key.setContentDescription(mContext.getString(refresh ? R.string.eink_refresh
+                    : prev ? R.string.eink_prev : R.string.eink_next));
+            key.setImageDrawable(com.android.systemui.statusbar.policy.KeyButtonDrawable.create(mContext,
+                    refresh ? R.drawable.ic_eink_refresh : prev ? R.drawable.ic_eink_prev
+                    : R.drawable.ic_eink_next, true));
+            v = key;
+        } else if (button.startsWith(KEY)) {
+'''))
+sub(UI + 'statusbar/phone/NavigationBarView.java',
+    ('        mButtonDispatchers.put(R.id.home, new ButtonDispatcher(R.id.home));\n', '''        mButtonDispatchers.put(R.id.home, new ButtonDispatcher(R.id.home));
+        for (int id : new int[] {R.id.eink_refresh, R.id.eink_prev, R.id.eink_next}) {
+            mButtonDispatchers.put(id, new ButtonDispatcher(id));
+        }
+'''))
+# the refresh button: the program that copies the screen to the panel sees the file, removes it and redraws everything
+PW = 'frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java'
+t = get(PW)
+k = '            case KeyEvent.KEYCODE_VOLUME_DOWN:\n            case KeyEvent.KEYCODE_VOLUME_UP:\n            case KeyEvent.KEYCODE_VOLUME_MUTE: {\n                if (keyCode'
+assert t.count(k) == 1
+new[PW] = t.replace(k, '''            case KeyEvent.KEYCODE_REFRESH: {
+                result &= ~ACTION_PASS_TO_USER;
+                if (!down) {
+                    mHandler.post(() -> {
+                        try {
+                            new java.io.File("/data/system/eink_refresh").createNewFile();
+                        } catch (java.io.IOException e) {
+                            Slog.w(TAG, "cannot ask for a screen refresh", e);
+                        }
+                    });
+                }
+                break;
+            }
+
+''' + k)
+
+# The white theme is there from the start: nobody to tell yet, and the lock screen would crash on it
+sub(UI + 'statusbar/phone/StatusBar.java',
+    ('            mContext.setTheme(themeResId);\n            Dependency.get(ConfigurationController.class).notifyThemeChanged();',
+     '            mContext.setTheme(themeResId);\n            if (mStatusBarWindow == null) return;\n            Dependency.get(ConfigurationController.class).notifyThemeChanged();'))
+new[UI + 'recents/EinkRecents.java'] = open(HERE + '/java/EinkRecents.java').read()
+new[UI + 'recents/EinkRecentsActivity.java'] = open(HERE + '/java/EinkRecentsActivity.java').read()
+sub('frameworks/base/packages/SystemUI/proguard.flags', ('-keep class com.android.systemui.recents.OverviewProxyRecentsImpl\n',
+    '-keep class com.android.systemui.recents.OverviewProxyRecentsImpl\n-keep class com.android.systemui.recents.EinkRecents { *; }\n'))
+sub('frameworks/base/packages/SystemUI/AndroidManifest.xml', ('        <!-- Broadcast receiver that gets the broadcast at boot time and starts\n', '''        <activity android:name=".recents.EinkRecentsActivity"
+                  android:exported="false" android:excludeFromRecents="true" android:noHistory="true"
+                  android:launchMode="singleInstance" android:taskAffinity="com.android.systemui.recents"
+                  android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+
+        <!-- Broadcast receiver that gets the broadcast at boot time and starts
+'''))
+
+# --- text: darker everywhere, not only in the system's own apps. Dark greys and half transparent text come out
+# much stronger; light text on dark grounds only gets less transparent. Edges are drawn fuller as well.
+sub('frameworks/base/libs/hwui/hwui/Canvas.cpp', ('void Canvas::drawText(const uint16_t* text, int textSize, int start,', '''// PW5: pale grey text is hard to read on e-ink
+static void strengthenText(Paint* paint) {
+    const SkColor c = paint->getColor();
+    int a = SkColorGetA(c), r = SkColorGetR(c), g = SkColorGetG(c), b = SkColorGetB(c);
+    if (a < 0x30 || paint->getShader() || paint->getColorFilter()) return;  // fading out, or special
+    a = 255 - (255 - a) * (255 - a) / 255;
+    if (r * 77 + g * 150 + b * 29 < 128 * 256) {
+        r /= 3;
+        g /= 3;
+        b /= 3;
+    }
+    paint->setColor(SkColorSetARGB(a, r, g, b));
+}
+
+void Canvas::drawText(const uint16_t* text, int textSize, int start,'''),
+    ('    // minikin may modify the original paint\n    Paint paint(origPaint);\n\n    minikin::Layout layout = MinikinUtils::doLayout(&paint, bidiFlags, typeface, text, textSize,\n                                                    start, count, contextStart, contextCount, mt);\n',
+     '    // minikin may modify the original paint\n    Paint paint(origPaint);\n    strengthenText(&paint);\n\n    minikin::Layout layout = MinikinUtils::doLayout(&paint, bidiFlags, typeface, text, textSize,\n                                                    start, count, contextStart, contextCount, mt);\n'))
+sub('external/skia/src/core/SkScalerContext.cpp', ('    rec->setContrast(SK_GAMMA_CONTRAST);', '    rec->setContrast(0.8f);  // PW5: e-ink'))
+# hairline weights vanish on the panel
+t = get('frameworks/base/data/fonts/fonts.xml')
+for a, b in (('Roboto-ThinItalic', 'Roboto-Italic'), ('Roboto-Thin', 'Roboto-Regular'), ('Roboto-LightItalic', 'Roboto-Italic'),
+             ('Roboto-Light', 'Roboto-Regular'), ('RobotoCondensed-LightItalic', 'RobotoCondensed-Italic'), ('RobotoCondensed-Light', 'RobotoCondensed-Regular')):
+    assert t.count(a + '.ttf') == 1, a
+    t = t.replace(a + '.ttf', b + '.ttf')
+new['frameworks/base/data/fonts/fonts.xml'] = t
+
+# --- Settings > Display: fast refresh for the whole screen. The screen bridge looks for the file.
+SE = 'packages/apps/Settings/'
+new[SE + 'src/com/android/settings/display/EinkFastPreferenceController.java'] = open(HERE + '/java/EinkFastPreferenceController.java').read()
+sub(SE + 'res/xml/display_settings.xml', ('    <com.android.settings.display.NightDisplayPreference\n', '''    <SwitchPreference
+        android:key="eink_fast"
+        android:title="@string/eink_fast_title"
+        android:summary="@string/eink_fast_summary"
+        settings:controller="com.android.settings.display.EinkFastPreferenceController" />
+
+    <com.android.settings.display.NightDisplayPreference
+'''))
+sub(SE + 'res/values/strings.xml', ('    <string name="dark_ui_mode">', '''    <string name="eink_fast_title">Fast refresh everywhere</string>
+    <string name="eink_fast_summary">Smooth scrolling and animations, but only in black and white. Can leave faint traces on the screen. Video uses it by itself. Needs more than 25% battery.</string>
+    <string name="dark_ui_mode">'''))
+
+# --- Video apps get the fast refresh by themselves while they are in front. The list is in Settings.
+sub('frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java',
+    ('    void setResumedActivityUncheckLocked(ActivityRecord r, String reason) {\n', '''    private String mEinkApp;
+
+    /** The program that copies the screen to the panel looks for the file. */
+    private void updateEinkFastApp(String app) {
+        if (app.equals(mEinkApp)) return;
+        mEinkApp = app;
+        mH.post(() -> {
+            String apps = android.provider.Settings.Global.getString(mContext.getContentResolver(), "eink_fast_apps");
+            if (apps == null) apps = "org.schabi.newpipe,org.videolan.vlc,is.xyz.mpv,com.google.android.youtube";
+            java.io.File file = new java.io.File("/data/system/eink_fast_app");
+            try {
+                if (java.util.Arrays.asList(apps.split(",")).contains(app)) file.createNewFile();
+                else file.delete();
+            } catch (java.io.IOException e) {
+                Slog.w(TAG, "cannot switch the fast refresh", e);
+            }
+        });
+    }
+
+    void setResumedActivityUncheckLocked(ActivityRecord r, String reason) {
+        updateEinkFastApp(r.packageName);
+'''))
+
+# --- Settings for an e-reader: black icons, a line between the rows, the reading options first
+new[SE + 'src/com/android/settings/display/EinkReadingFragment.java'] = open(HERE + '/java/EinkReadingFragment.java').read()
+D = get(SE + 'res/xml/display_settings.xml')
+def pref(key):
+    """one entry of the Display page"""
+    i = D.index('android:key="%s"' % key)
+    i = D.rindex('\n    <', 0, i) + 1
+    tag = re.match(r' *<([\w.]+)', D[i:]).group(1)
+    short, long = D.find('/>', i), D.find('</%s>' % tag, i)
+    return D[i:short + 2] if long < 0 or (short < long and '\n    <' not in D[i + 1:short] and '<intent' not in D[i:short]) else D[i:long + len(tag) + 3]
+new[SE + 'res/xml/eink_reading.xml'] = """<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:settings="http://schemas.android.com/apk/res-auto"
+    android:key="eink_reading_screen"
+    android:title="@string/eink_reading_title">
+
+""" + pref('eink_fast') + """
+
+    <com.android.settings.display.EinkFastAppsPreference
+        android:key="eink_fast_apps"
+        android:title="@string/eink_fast_apps_title"
+        android:dialogTitle="@string/eink_fast_apps_title" />
+
+""" + '\n\n'.join(pref(k) for k in ('font_size', 'display_settings_screen_zoom', 'auto_rotate', 'brightness', 'screen_timeout')) + '\n</PreferenceScreen>\n'
+new[SE + 'src/com/android/settings/display/EinkFastAppsPreference.java'] = open(HERE + '/java/EinkFastAppsPreference.java').read()
+new[SE + 'res/drawable/ic_eink_book_white.xml'] = """<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#ffffff" android:pathData="M18,2H6c-1.1,0 -2,0.9 -2,2v16c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2zM6,4h5v8l-2.5,-1.5L6,12V4z" />
+</vector>
+"""
+new[SE + 'res/drawable/ic_homepage_reading.xml'] = orig(SE + 'res/drawable/ic_homepage_display.xml').replace('@drawable/ic_settings_display_white', '@drawable/ic_eink_book_white')
+sub(SE + 'res/xml/top_level_settings.xml', ('    <Preference\n        android:key="top_level_network"', """    <Preference
+        android:key="top_level_reading"
+        android:title="@string/eink_reading_title"
+        android:summary="@string/eink_reading_summary"
+        android:icon="@drawable/ic_homepage_reading"
+        android:order="-130"
+        android:fragment="com.android.settings.display.EinkReadingFragment"/>
+
+    <Preference
+        android:key="top_level_network\""""))
+rsub(SE + 'res/values/colors.xml', r'(?P<a><color name="homepage_network_background">)#2196F3', r'\g<a>#000000')
+new[SE + 'res/values/colors.xml'] = re.sub(r'(<color name="homepage_\w+_background">)#\w+', r'\1#000000', get(SE + 'res/values/colors.xml'))
+sub(SE + 'src/com/android/settings/SettingsPreferenceFragment.java', ('        super.onActivityCreated(savedInstanceState);\n        setHasOptionsMenu(true);\n', """        super.onActivityCreated(savedInstanceState);
+        setHasOptionsMenu(true);
+        android.graphics.drawable.GradientDrawable line = new android.graphics.drawable.GradientDrawable();
+        line.setColor(0xff000000);
+        line.setSize(1, 1);
+        androidx.recyclerview.widget.DividerItemDecoration lines =
+                new androidx.recyclerview.widget.DividerItemDecoration(getContext(),
+                        androidx.recyclerview.widget.DividerItemDecoration.VERTICAL);
+        lines.setDrawable(line);
+        getListView().addItemDecoration(lines);
+"""))
+
+# Android 10 draws the page through the button bar; on E-Ink that is unreadable
+new[SE + 'res/values/themes.xml'] = re.sub(r'(<item name="android:navigationBarColor">)(?:@android:color/transparent|#00000000)<', r'\1@android:color/white<', get(SE + 'res/values/themes.xml'))
+
+# --- Settings > About: logo, big model name and four cards; everything of the stock page follows below
+sub(SE + 'res/values/strings.xml', ('    <string name="eink_fast_title">', """    <string name="eink_reading_title">Reading and screen</string>
+    <string name="eink_reading_summary">Fast refresh, text size, rotation</string>
+    <string name="eink_fast_apps_title">Fast refresh in these apps</string>
+    <string name="eink_fast_apps_none">No apps</string>
+    <string name="eink_about_logo">Androink logo</string>
+    <string name="eink_about_version">Androink</string>
+    <string name="eink_about_android">Android</string>
+    <string name="eink_about_storage">Storage</string>
+    <string name="eink_about_memory">Memory</string>
+    <string name="eink_about_free"><xliff:g id="free">%1$s</xliff:g> free</string>
+    <string name="eink_fast_title">"""))
+new[SE + 'res/drawable/eink_card.xml'] = """<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#ffffff" />
+    <stroke android:width="1.4dp" android:color="#000000" />
+    <corners android:radius="14dp" />
+</shape>
+"""
+def card(name):
+    return """            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_margin="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/eink_card"
+                android:orientation="vertical"
+                android:padding="18dp">
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/eink_about_%s"
+                    android:textColor="#000000"
+                    android:textSize="15sp" />
+                <TextView
+                    android:id="@+id/eink_%s"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:maxLines="1"
+                    android:textColor="#000000"
+                    android:textSize="24sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+""" % (name, name)
+def cards(a, b):
+    return '        <LinearLayout\n            android:layout_width="match_parent"\n            android:layout_height="wrap_content"\n            android:baselineAligned="false">\n' + card(a) + card(b) + '        </LinearLayout>\n'
+new[SE + 'res/layout/eink_about.xml'] = """<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingBottom="18dp"
+    android:paddingLeft="18dp"
+    android:paddingRight="18dp"
+    android:paddingTop="20dp">
+    <ImageView
+        android:layout_width="92dp"
+        android:layout_height="129dp"
+        android:contentDescription="@string/eink_about_logo"
+        android:src="@drawable/eink_logo" />
+    <TextView
+        android:id="@+id/eink_model"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="18dp"
+        android:layout_marginTop="14dp"
+        android:gravity="center"
+        android:textColor="#000000"
+        android:textSize="38sp"
+        android:textStyle="bold" />
+""" + cards('version', 'android') + cards('storage', 'memory') + '</LinearLayout>\n'
+sub(SE + 'res/xml/my_device_info.xml', ('        android:layout="@layout/settings_entity_header"\n        android:selectable="false"\n        settings:isPreferenceVisible="false"/>', '        android:layout="@layout/eink_about"\n        android:selectable="false"/>'))
+mbody(SE + 'src/com/android/settings/deviceinfo/aboutphone/MyDeviceInfoFragment.java', '    private void initHeader() {\n', """        final LayoutPreference header = getPreferenceScreen().findPreference(KEY_MY_DEVICE_INFO_HEADER);
+        final Context context = getContext();
+        final android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        context.getSystemService(android.app.ActivityManager.class).getMemoryInfo(memory);
+        final long free = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath()).getAvailableBytes();
+        setText(header, R.id.eink_model, android.os.Build.MODEL);
+        setText(header, R.id.eink_version, android.os.SystemProperties.get("ro.androink.version", "test"));
+        setText(header, R.id.eink_android, android.os.Build.VERSION.RELEASE);
+        setText(header, R.id.eink_storage, getString(R.string.eink_about_free,
+                android.text.format.Formatter.formatShortFileSize(context, free)));
+        setText(header, R.id.eink_memory, (memory.totalMem >> 20) + " MB");
+    }
+
+    private static void setText(LayoutPreference header, int id, CharSequence text) {
+        ((android.widget.TextView) header.findViewById(id)).setText(text);""")
+LOGO = SE + 'res/drawable-nodpi/eink_logo.png'
+if not os.path.exists(LOGO) or open(LOGO, 'rb').read() != open(HERE + '/art/logo.png', 'rb').read():
+    os.makedirs(os.path.dirname(LOGO), exist_ok=True)
+    open(LOGO, 'wb').write(open(HERE + '/art/logo.png', 'rb').read())
+
+# --- No module metadata package here. Stock then throws at every question about modules, which closed
+#     all pages of Settings that look at apps ("Install unknown apps", app info, permissions).
+sub('frameworks/base/services/core/java/com/android/server/pm/ModuleInfoProvider.java', ('    public void systemReady() {\n', '    public void systemReady() {\n        mMetadataLoaded = true;    // PW5: an empty list is a fine answer\n'))
+
+# --- Settings: the Kindle offers no USB, printing or Bluetooth services to Android
+UB = SE + 'src/com/android/settings/connecteddevice/usb/UsbBackend.java'
+sub(UB, ('        return mUsbManager.getCurrentFunctions();', '        return mUsbManager == null ? 0 : mUsbManager.getCurrentFunctions();'),
+    ('        mUsbManager.setCurrentFunctions(functions);', '        if (mUsbManager != null) mUsbManager.setCurrentFunctions(functions);'),
+    ('        return mUsbManager.getScreenUnlockedFunctions();', '        return mUsbManager == null ? 0 : mUsbManager.getScreenUnlockedFunctions();'),
+    ('        mUsbManager.setScreenUnlockedFunctions(functions);', '        if (mUsbManager != null) mUsbManager.setScreenUnlockedFunctions(functions);'),
+    ('        List<UsbPort> ports = mUsbManager.getPorts();', '        if (mUsbManager == null) return;\n        List<UsbPort> ports = mUsbManager.getPorts();'))
+sub(SE + 'src/com/android/settings/print/PrintSettingPreferenceController.java',
+    ('        mPrintManager.addPrintJobStateChangeListener(this);', '        if (mPrintManager != null) mPrintManager.addPrintJobStateChangeListener(this);'),
+    ('        mPrintManager.removePrintJobStateChangeListener(this);', '        if (mPrintManager != null) mPrintManager.removePrintJobStateChangeListener(this);'))
+rsub(SE + 'res/values/config.xml', r'(?P<a><bool name="config_show_top_level_connected_devices"[^>]*>)true', r'\g<a>false')
+# One option that needs a missing service must not close the whole page: leave that option out
+DF = SE + 'src/com/android/settings/dashboard/DashboardFragment.java'
+sub(DF, ('                controller -> controller.displayPreference(screen));\n    }\n', """                controller -> {
+                    try {
+                        controller.displayPreference(screen);
+                    } catch (RuntimeException e) {
+                        leaveOut(screen, controller, e);
+                    }
+                });
+    }
+
+    private static void leaveOut(PreferenceScreen screen, AbstractPreferenceController controller,
+            RuntimeException e) {
+        Log.e(TAG, "Not available on this device: " + controller.getClass().getName(), e);
+        final String key = controller.getPreferenceKey();
+        final Preference preference = TextUtils.isEmpty(key) ? null : screen.findPreference(key);
+        if (preference != null) {
+            preference.setVisible(false);
+        }
+    }
+"""), ('                controller.updateState(preference);\n', """                try {
+                    controller.updateState(preference);
+                } catch (RuntimeException e) {
+                    leaveOut(screen, controller, e);
+                }
+"""))
+# The main page was laid out below the navigation bar, which hid its last row, "About tablet"
+sub(SE + 'src/com/android/settings/homepage/SettingsHomepageActivity.java', ('View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE', 'View.SYSTEM_UI_FLAG_LAYOUT_STABLE'))
 
 # --- write only what is different, then put back files of an older version of this script
 STATE = HERE + '/.patched'

@@ -1,6 +1,7 @@
 #!/bin/bash
-# Rebuild ashmem_linux.ko and vfb_pw5.ko against a Kindle PW5 4.9.77-lab126 kernel tree
-# (gplrelease/linux-4.9.tar.gz inside Amazon's Kindle_src_5.18.1 archive).
+# Rebuild out-of-tree ashmem_linux.ko (and optionally binder_linux.ko if
+# CONFIG_KALLSYMS=y is enabled in your kernel config) against a Kindle PW5
+# 4.9.77-lab126 kernel tree.
 #
 # Usage:
 #   ./build_modules.sh [path/to/kernel] [path/to/device_config]
@@ -21,8 +22,6 @@ if [ -n "$DEVICE_CONFIG" ]; then
         cp "$DEVICE_CONFIG" "$KDIR/.config"
     fi
     make -C "$KDIR" ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" HOSTCFLAGS="-fcommon" olddefconfig
-elif [ ! -f "$KDIR/.config" ]; then
-    make -C "$KDIR" ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" HOSTCFLAGS="-fcommon" mt8110-bellatrix_defconfig
 fi
 
 echo "Preparing kernel tree and Module.symvers..."
@@ -40,11 +39,21 @@ echo "Building vfb_pw5.ko (virtual RGBA8888 framebuffer for SurfaceFlinger)..."
 make -C "$ROOT_DIR/modules/vfb_pw5" KDIR="$KDIR" CROSS_COMPILE="$CROSS_COMPILE" all
 cp "$ROOT_DIR/modules/vfb_pw5/vfb_pw5.ko" "$ROOT_DIR/dist/vfb_pw5.ko"
 
+echo "Building bpf_pw5.ko (eBPF for the Android 10 port, see modules/bpf_pw5/README.md)..."
+make -C "$ROOT_DIR/modules/bpf_pw5" KDIR="$KDIR" CROSS_COMPILE="$CROSS_COMPILE" all
+"${CROSS_COMPILE}strip" -g -o "$ROOT_DIR/dist/bpf_pw5.ko" "$ROOT_DIR/modules/bpf_pw5/bpf_pw5.ko"
 
-echo "Building bpf_pw5.ko and ion_pw5.ko (optional, for later Android 10 work; the image does not use them)..."
-for m in bpf_pw5 ion_pw5; do
-    make -C "$ROOT_DIR/modules/$m" KDIR="$KDIR" CROSS_COMPILE="$CROSS_COMPILE" all
-    "${CROSS_COMPILE}strip" -g -o "$ROOT_DIR/dist/$m.ko" "$ROOT_DIR/modules/$m/$m.ko"
-done
+echo "Building ion_pw5.ko (/dev/ion for Android 10's newer codecs)..."
+make -C "$ROOT_DIR/modules/ion_pw5" KDIR="$KDIR" CROSS_COMPILE="$CROSS_COMPILE" all
+"${CROSS_COMPILE}strip" -g -o "$ROOT_DIR/dist/ion_pw5.ko" "$ROOT_DIR/modules/ion_pw5/ion_pw5.ko"
+
+if grep -q '^CONFIG_KALLSYMS=y' "$KDIR/.config"; then
+    echo "CONFIG_KALLSYMS=y detected: building optional anbox binder_linux.ko..."
+    make -C "$KDIR" M="$ROOT_DIR/modules/anbox-modules/binder" ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" KCFLAGS="-Wno-attribute-alias -Wno-error" modules
+    cp "$ROOT_DIR/modules/anbox-modules/binder/binder_linux.ko" "$ROOT_DIR/dist/binder_linux.ko"
+else
+    echo "Note: CONFIG_KALLSYMS is disabled in $KDIR/.config (matching stock bellatrix)."
+    echo "Stock PW5 mt8110-bellatrix_defconfig already enables CONFIG_ANDROID_BINDER_IPC=y built-in."
+fi
 
 echo "Done. Modules copied to $ROOT_DIR/dist/."

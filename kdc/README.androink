@@ -1,0 +1,6 @@
+kindle-kdc by LamEnder, MIT licence (see LICENSE): https://github.com/LamEnder/kindle-kdc
+Taken at commit b5615d6. Only include/ and src/ are used, by oreo/bridge/pw5-eink-bridge.c.
+
+Changed for Androink:
+  - stream_area: draw only in one part of the screen, so the rest can stay grey
+  - stream_first: start from a given picture with DU instead of a white flash

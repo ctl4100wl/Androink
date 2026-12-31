@@ -1,15 +1,19 @@
 # Android 10 for Kindle Paperwhite 5: guide
 
-Android 10 (AOSP, not Go) that runs beside the Kindle's own system. You start it from the library, and **Exit to Kindle** brings you back. This is an early **debug build** and a hobby project: you use it at your own risk.
+Android 10 (AOSP, not Go) that runs beside the Kindle's own system. You start it from the library, and **Exit to Kindle** brings you back. This is a hobby project, signed with test keys: you use it at your own risk.
 
 ## Check first
 
 - **Kindle Paperwhite 5 only** (11th generation, 2021), with kernel `4.9.77-lab126`. Android does not start with another kernel.
 - The Kindle must be **jailbroken**, and able to run `.sh` files from the library (`sh_integration`) or have **KUAL**.
-- **1.7 GB free** on the Kindle.
+- **1.8 GB free** on the Kindle.
 - Have a way to recover your Kindle, and preferably SSH.
 
-## Install
+## Install or update with Androink
+
+[Androink](https://github.com/ctl4100wl/androink/releases) is one file that does this on the Kindle, over Wi-Fi. If you already have Android 10, choose **Update and keep my apps** there. To do it by hand:
+
+## Install by hand
 
 1. Unzip `Android10-PW5.zip` on your PC.
 2. Connect the Kindle by USB. Copy these three folders to the top level of the Kindle drive. If asked, choose **merge**, not replace:
@@ -32,6 +36,9 @@ Starting takes one to two minutes. Android 5.1 and 8.1 from this project can sta
 | Go back to the Kindle | Open **Exit to Kindle**, tap **EXIT**, wait a minute or two for the Kindle's home screen |
 | Install apps | Put `.apk` files in `android10/apks` on the Kindle; they install at the next start |
 | Use Wi-Fi | Connect on the Kindle first; Android shares it as "Kindle Wi-Fi" |
+| Read books | Open **KOReader**; it is included |
+| Watch videos | In NewPipe, choose 360p or lower: Settings, Video and audio, Default resolution |
+| Make everything smaller or bigger | Settings, Display, Display size |
 | Change the time limits | Edit `android10/debug.conf` |
 
 Apps must be 32-bit ARM (`armeabi-v7a`). There is no microG and no Google app.
@@ -55,5 +62,5 @@ Exit Android, then delete `android10`, `documents/Android10.sh` and `extensions/
 ## Good to know
 
 - Signed with Android's public test keys. Do not keep important accounts or passwords in it.
-- Copying a new `android10-pw5.ext4` over the old one erases your Android apps and data.
+- Copying a new `android10-pw5.ext4` over the old one erases your Android apps and data. Androink can update and keep them.
 - `SHA256SUMS` in `android10` lets you check that the files copied correctly.

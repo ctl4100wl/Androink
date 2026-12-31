@@ -15,6 +15,15 @@
  *     needs update mode FULL for it, which also drives unchanged grey pixels, so it is used only
  *     when there are few of those.
  *   - A real GC16 flash happens at start, after a video, and once every --flash-pages page changes.
+ *
+ * Fast mode (--kdc): areas in constant motion are handed to kindle-kdc (../../kdc), which draws
+ * them in black and white dots at up to 30 frames per second. The rest of the screen stays grey.
+ * While the file given with --fast-file exists, the whole screen is drawn that way. While the one
+ * given with --fast-app-file exists (a video app is in front), motion is handed over sooner and
+ * nothing is drawn with a waveform that blinks.
+ *
+ * Android has two pages and starts to draw over the old one as soon as it flips to the new one, so
+ * whatever was read after a flip may be half drawn. Every tile row is checked for that.
  */
 
 #define _GNU_SOURCE
@@ -33,6 +42,9 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#include <arm_neon.h>
+
+#include "kdc.h"
 
 /* --- Exact ABI from kernel/include/linux/hwtcon_ioctl_cmd.h --- */
 #define TEMP_USE_AMBIENT         0x1000
@@ -123,15 +135,27 @@ struct mxcfb_update_marker_data {
 #define CLEAN_IDLE_MS 4000  /* ...once the whole screen has been still for this long */
 
 /* Video: a large area that really keeps moving, not an app opening in a few steps */
-#define GAP_MS 400
+#define MOVING_MS 3000      /* four large changes within this time: motion */
+#define GAP_MS 600
 #define ENTER_MS 1800
-#define ENTER_FRAMES 10
+#define ENTER_FRAMES 6
 #define EXIT_MS 1200
+#define APP_ENTER_MS 350    /* the same while a video app is in front */
+#define APP_ENTER_FRAMES 5
+#define SCROLL_ENTER_MS 200 /* a quarter of the screen or more moves: someone scrolls, in any app */
+#define SCROLL_ENTER_FRAMES 5
+#define SCROLL_FPS 8        /* slower than this, single updates look better than black and white */
+#define CLEAN_GAP_MS 1500   /* no two cleaning updates of a large area within this time */
+#define SCROLL_EXIT_MS 450  /* scrolling ends at once, a video may stop for a moment */
+#define SHRINK_MS 4000      /* the area gets smaller when most of it was still for this long */
 
 struct rect { int x0, y0, x1, y1; };   /* x1, y1 exclusive */
 
 static volatile sig_atomic_t g_running = 1;
-static int g_fb, g_log;
+static int g_fb, g_log, g_sfd = -1;
+static const uint8_t *g_smem;
+static size_t g_smem_len;
+static uint32_t g_page;             /* yoffset of the page being read */
 static int W, H, TW, TH;
 static uint32_t g_dstride, g_sstride;
 static uint8_t *g_fbmem, *g_want, *g_shown, *g_copy;
@@ -140,6 +164,10 @@ static uint8_t dirty[MAX_TY][MAX_TX], draws[MAX_TY][MAX_TX];
 
 static struct {
 	int enabled, active, entered_tiles, frames;
+	int scroll;                     /* started as scrolling, not as a video */
+	int app;                        /* a video app is in front */
+	int shrunk;                     /* once per video, or a still picture would make it jump */
+	int64_t wide;                   /* when the area last filled its rectangle */
 	struct rect r;
 	int64_t now, start, quiet_since;
 	int64_t since[MAX_TY][MAX_TX], last[MAX_TY][MAX_TX];
@@ -247,7 +275,7 @@ static const char *wf_name(uint32_t wf)
 /* The caller has checked that nothing in flight overlaps r. */
 static void send_update(struct rect r, uint32_t waveform, uint32_t mode, const char *why, int changed)
 {
-	static uint32_t marker = 0x5000;
+	static uint32_t marker = 0x40000000;   /* kdc counts from 1 */
 	struct mxcfb_update_data upd;
 	memset(&upd, 0, sizeof(upd));
 	upd.update_region.left   = (uint32_t)r.x0;
@@ -330,6 +358,19 @@ static void grey_line(const uint8_t *restrict s, uint8_t *restrict d, int x0, in
 	}
 }
 
+/* Did Android flip while a tile row was read? Then that row may be half drawn: *src becomes the new
+ * page and the row has to be read again. The rows before it are fine, only older. */
+static int page_gone(const uint8_t **src)
+{
+	struct fb_var_screeninfo v;
+	if (g_sfd < 0 || ioctl(g_sfd, FBIOGET_VSCREENINFO, &v) < 0 || v.yoffset == g_page)
+		return 0;
+	size_t off = (size_t)v.yoffset * g_sstride;
+	g_page = v.yoffset;
+	*src = g_smem + (off + (size_t)g_sstride * (size_t)H > g_smem_len ? 0 : off);
+	return 1;
+}
+
 /* Read the current Android frame. Only tiles whose source changed are converted; each of them is
  * then compared with what the panel shows. Returns 1 if any tile outside the video changed. */
 static int read_frame(const uint8_t *src, int all, int dither)
@@ -337,6 +378,8 @@ static int read_frame(const uint8_t *src, int all, int dither)
 	int any = 0;
 	for (int ty = 0; ty < TH; ty++) {
 		uint8_t hit[MAX_TX] = { 0 };
+		int tries = 0;
+	again:;
 		int row_hit = 0, y1 = (ty + 1) * TILE < H ? (ty + 1) * TILE : H;
 		for (int y = ty * TILE; y < y1; y++) {
 			const uint8_t *s = src + (size_t)y * g_sstride;
@@ -356,6 +399,10 @@ static int read_frame(const uint8_t *src, int all, int dither)
 				row_hit = 1;
 			}
 		}
+		if (page_gone(&src) && ++tries < 4)
+			goto again;
+		for (int tx = 0; tx < TW; tx++)
+			row_hit |= hit[tx];
 		for (int tx = 0; row_hit && tx < TW; tx++) {
 			if (!hit[tx])
 				continue;
@@ -494,6 +541,13 @@ static int hits_video(const struct rect *r)
 static void draw_dirty(int flash_pages)
 {
 	static int pages;
+	static int64_t t_large[4];
+	static int n_large;
+	/* Large changes one after another are something moving (a video, scrolling), not pages. Full
+	 * updates blink, so none of them until it is over; clean_worn() then removes the traces. */
+	int moving = n_large >= 4 && now_ms() - t_large[n_large & 3] < MOVING_MS, counted = 0;
+	static int64_t t_clean;
+	moving |= vid.app || vid.active || now_ms() - t_clean < CLEAN_GAP_MS;
 	struct rect r[MAX_FLIGHT - 2];
 	int n = group_tiles(dirty, r, MAX_FLIGHT - 2);
 	for (int i = 0; i < n; i++) {
@@ -523,12 +577,18 @@ static void draw_dirty(int flash_pages)
 		put_rect(&r[i], &changed, &still);
 		int page = changed * 4 > W * H;         /* a quarter of all pixels: a new page */
 		int large = area * 12 > W * H;
-		if (page && flash_pages > 0 && ++pages >= flash_pages) {
+		if (large && !counted) {
+			t_large[n_large++ & 3] = now_ms();
+			counted = 1;
+		}
+		if (page && !moving && flash_pages > 0 && ++pages >= flash_pages) {
 			pages = 0;
 			mark_drawn(&r[i], 1);
+			t_clean = now_ms();
 			send_update(r[i], WAVEFORM_MODE_GC16, UPDATE_MODE_FULL, "flash-pages", changed);
-		} else if (large && still * 12 < area) {
+		} else if (large && !moving && still * 12 < area) {
 			mark_drawn(&r[i], 1);
+			t_clean = now_ms();
 			send_update(r[i], WAVEFORM_MODE_GLR16, UPDATE_MODE_FULL, "large", changed);
 		} else {
 			mark_drawn(&r[i], 0);
@@ -618,26 +678,66 @@ static int video_draw(const uint8_t *src, struct rect *d)
 	return any;
 }
 
+static struct {
+	int enabled, again;
+	kdc_t *k;
+	struct rect r;
+	int64_t retry, last, cleaned;
+	int64_t worn;                   /* tiles changed since the last clean */
+	int white;                      /* greys from here on count as white */
+	uint8_t *grey;                  /* the last frame given to kdc */
+	int64_t spent;                  /* microseconds in fast_draw */
+	int frames;
+} fast;
+
 /* Look at the tiles: 1 = video started or its rectangle grew, -1 = it stopped, 0 = no change */
 static int video_track(void)
 {
-	int hot = 0, moving = 0;
-	struct rect b = { TW, TH, 0, 0 };
+	int hot = 0, moving = 0, slow = 0;
+	int wide = 0;
+	for (int y = 0; y < TH; y++)
+		for (int x = 0; x < TW; x++)
+			wide += vid.last[y][x] && vid.now - vid.last[y][x] <= GAP_MS / 2;
+	const int scroll = fast.enabled && wide * 4 >= TW * TH;
+	const int enter_ms = scroll ? SCROLL_ENTER_MS : vid.app ? APP_ENTER_MS : ENTER_MS;
+	const int enter_frames = scroll ? SCROLL_ENTER_FRAMES : vid.app ? APP_ENTER_FRAMES : ENTER_FRAMES;
+	struct rect b = { TW, TH, 0, 0 }, m = { TW, TH, 0, 0 };
 	for (int y = 0; y < TH; y++)
 		for (int x = 0; x < TW; x++) {
-			if (vid.last[y][x] == 0 || vid.now - vid.last[y][x] > GAP_MS)
+			struct rect t = { x, y, x + 1, y + 1 };
+			if (vid.last[y][x] && vid.now - vid.last[y][x] < SHRINK_MS && vid.count[y][x] >= enter_frames) {
+				m = slow ? rect_union(&m, &t) : t;
+				slow++;
+			}
+			if (vid.last[y][x] == 0 || vid.now - vid.last[y][x] > (vid.active && vid.scroll ? 200 : GAP_MS))
 				continue;
 			moving++;
-			if (vid.last[y][x] - vid.since[y][x] < ENTER_MS || vid.count[y][x] < ENTER_FRAMES)
+			if (vid.last[y][x] - vid.since[y][x] < enter_ms || vid.count[y][x] < enter_frames)
+				continue;
+			if (scroll && !vid.active && (vid.count[y][x] - 1) * 1000 < SCROLL_FPS * (vid.last[y][x] - vid.since[y][x]))
 				continue;
 			hot++;
-			struct rect t = { x, y, x + 1, y + 1 };
 			b = rect_union(&b, &t);
 		}
 	if (vid.active) {
 		if (moving >= vid.entered_tiles / 8 && moving >= 4)
 			vid.quiet_since = vid.now;
-		else if (vid.now - vid.quiet_since > EXIT_MS) {
+		else if (vid.now - vid.quiet_since > (vid.scroll ? SCROLL_EXIT_MS : EXIT_MS)) {
+			vid.active = vid.shrunk = 0;
+			memset(vid.last, 0, sizeof(vid.last));
+			return -1;
+		}
+	}
+	if (vid.active && vid.now - vid.start > 5000)
+		vid.scroll = 0;             /* nobody scrolls that long */
+	/* The page was scrolled, or a menu was open: go back to the part that still moves */
+	if (vid.active && !vid.shrunk) {
+		struct rect p0 = tile_rect(m.x0, m.y0), p1 = slow ? tile_rect(m.x1 - 1, m.y1 - 1) : p0;
+		struct rect p = rect_union(&p0, &p1);
+		if (!slow || rect_area(&p) * 10 > rect_area(&vid.r) * 7)
+			vid.wide = vid.now;
+		else if (vid.now - vid.wide > SHRINK_MS && slow * 25 >= TW * TH) {
+			vid.shrunk = 1;
 			vid.active = 0;
 			memset(vid.last, 0, sizeof(vid.last));
 			return -1;
@@ -654,7 +754,8 @@ static int video_track(void)
 		if (memcmp(&p, &vid.r, sizeof(p)) == 0)
 			return 0;
 	} else {
-		vid.start = vid.now;
+		vid.start = vid.wide = vid.now;
+		vid.scroll = scroll;
 		vid.frames = 0;
 	}
 	vid.r = p;
@@ -667,6 +768,171 @@ static int video_track(void)
 	return 1;
 }
 
+/* --- Fast mode: kindle-kdc draws fast.r, nobody else touches the panel there --- */
+
+#define FAST_RETRY_MS 60000         /* after kdc refused (battery low...) */
+#define FAST_CLEAN_IDLE_MS 10000    /* whole screen: clean when still for this long... */
+#define FAST_CLEAN_SCREENS 150      /* ...and this many screens' worth of tiles changed */
+
+
+static uint8_t fast_grey(const uint8_t *s)
+{
+	int l = (77 * s[0] + 150 * s[1] + 29 * s[2]) >> 8;
+	return l >= fast.white ? 255 : l <= NEAR_BLACK ? 0 : (uint8_t)l;
+}
+
+static void fast_line(const uint8_t *restrict s, uint8_t *restrict d, int n)
+{
+	const uint8x8_t r = vdup_n_u8(77), g = vdup_n_u8(150), b = vdup_n_u8(29);
+	const uint8x16_t white = vdupq_n_u8((uint8_t)fast.white), black = vdupq_n_u8(NEAR_BLACK);
+	int i = 0;
+	for (; i + 16 <= n; i += 16) {
+		uint8x16x4_t p = vld4q_u8(s + i * 4);
+		__builtin_prefetch(s + i * 4 + 384);
+		uint16x8_t lo = vmull_u8(vget_low_u8(p.val[0]), r), hi = vmull_u8(vget_high_u8(p.val[0]), r);
+		lo = vmlal_u8(lo, vget_low_u8(p.val[1]), g);
+		hi = vmlal_u8(hi, vget_high_u8(p.val[1]), g);
+		lo = vmlal_u8(lo, vget_low_u8(p.val[2]), b);
+		hi = vmlal_u8(hi, vget_high_u8(p.val[2]), b);
+		uint8x16_t l = vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
+		l = vorrq_u8(l, vcgeq_u8(l, white));
+		vst1q_u8(d + i, vbicq_u8(l, vcleq_u8(l, black)));
+	}
+	for (; i < n; i++)
+		d[i] = fast_grey(s + i * 4);
+}
+
+/* Leaves the panel as it is; the caller redraws the area. */
+static void fast_stop(const char *why)
+{
+	kdc_stats_t st;
+	if (!fast.k)
+		return;
+	kdc_get_stats(fast.k, &st);
+	fprintf(stderr, "pw5-eink-bridge: fast off (%s), %llu frames, %llu replaced, %llu updates, %.0f ms each, reading %.1f ms, %d C\n",
+	        why, (unsigned long long)st.frames_in, (unsigned long long)st.frames_dropped,
+	        (unsigned long long)st.updates, st.avg_scan_ms,
+	        fast.frames ? fast.spent / 1e3 / fast.frames : 0, st.temperature_c);
+	kdc_close(fast.k);
+	fast.k = NULL;
+	/* The panel no longer shows what "shown" says: no grey has this value */
+	for (int y = fast.r.y0; y < fast.r.y1; y++)
+		memset(g_shown + (size_t)y * g_dstride + fast.r.x0, 1, (size_t)(fast.r.x1 - fast.r.x0));
+}
+
+/* Hands r to kdc, starting with the current frame. interactive: react at once instead of
+ * collecting frames, which is steadier for video. Returns 0 if kdc refuses. */
+static int fast_start(const uint8_t *src, struct rect r, int interactive)
+{
+	if (!fast.enabled || vid.now < fast.retry)
+		return 0;
+	uint8_t *first = fast.grey ? fast.grey : (fast.grey = malloc((size_t)W * (size_t)H));
+	if (!first)
+		return 0;
+	memset(first, 255, (size_t)W * (size_t)H);
+	flight_drain();
+	fast.white = interactive ? 232 : NEAR_WHITE;
+	for (int y = r.y0; y < r.y1; y++)
+		fast_line(src + (size_t)y * g_sstride + (size_t)r.x0 * 4,
+		          first + (size_t)y * (size_t)W + r.x0, r.x1 - r.x0);
+	kdc_config_t c;
+	kdc_config_default(&c);
+	c.mode = KDC_MODE_STREAM;
+	c.stream_hold_ms = interactive ? 0 : -1;
+	c.stream_repaint_ms = 0;        /* it darkens black, but is seen as a flicker */
+	c.stream_tone = 1.25;
+	c.stream_area = (kdc_rect_t){ r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0 };
+	c.stream_first = first;
+	c.clean_on_close = 0;           /* the caller draws greys there next */
+	int rc = kdc_open(&fast.k, &c);
+	fast.r = r;
+	if (rc != KDC_OK) {
+		fprintf(stderr, "pw5-eink-bridge: no fast mode: %s\n", fast.k ? kdc_last_error(fast.k) : "kdc");
+		kdc_close(fast.k);
+		fast.k = NULL;
+		fast.retry = now_ms() + FAST_RETRY_MS;
+		return 0;
+	}
+	fprintf(stderr, "pw5-eink-bridge: fast on, %dx%d+%d+%d%s\n", r.x1 - r.x0, r.y1 - r.y0, r.x0, r.y0,
+	        interactive ? ", whole screen" : "");
+	fast.last = fast.cleaned = now_ms();
+	fast.worn = fast.spent = 0;
+	fast.frames = 0;
+	fast.again = 1;
+	return 1;
+}
+
+/* Gives kdc what changed. 1 = something did, 0 = nothing, -1 = kdc stopped. Android's frame is read
+ * only once and only in greys: that copy is what limits the frame rate. */
+static int fast_draw(const uint8_t *src)
+{
+	const struct rect *r = &fast.r;
+	const size_t w = (size_t)(r->x1 - r->x0);
+	kdc_rect_t dmg[MAX_TY];
+	uint8_t *out = kdc_frame_begin(fast.k, 0);
+	struct timespec a, b;
+	int n = 0;
+	clock_gettime(CLOCK_MONOTONIC, &a);
+	for (int ty = r->y0 / TILE; ty * TILE < r->y1; ty++) {
+		uint8_t hit[MAX_TX] = { 0 };
+		int y1 = (ty + 1) * TILE < r->y1 ? (ty + 1) * TILE : r->y1, left = MAX_TX, right = -1, tries = 0;
+	again:
+		for (int y = ty * TILE; y < y1; y++) {
+			size_t at = (size_t)y * (size_t)W;
+			fast_line(src + (size_t)y * g_sstride + (size_t)r->x0 * 4, out + at + r->x0, (int)w);
+			if (memcmp(out + at + r->x0, fast.grey + at + r->x0, w) == 0)
+				continue;
+			for (int x = r->x0; x < r->x1; x += TILE)
+				if (!hit[x / TILE])
+					hit[x / TILE] = memcmp(out + at + x, fast.grey + at + x,
+					                       (size_t)(r->x1 - x < TILE ? r->x1 - x : TILE)) != 0;
+			memcpy(fast.grey + at + r->x0, out + at + r->x0, w);
+		}
+		if (page_gone(&src) && ++tries < 4)
+			goto again;
+		for (int tx = 0; tx < TW; tx++)
+			if (hit[tx]) {
+				tile_moved(tx, ty);
+				fast.worn++;
+				left = tx < left ? tx : left;
+				right = tx;
+			}
+		if (right < 0)
+			continue;
+		int x1 = (right + 1) * TILE < r->x1 ? (right + 1) * TILE : r->x1;
+		dmg[n++] = (kdc_rect_t){ left * TILE, ty * TILE, x1 - left * TILE, y1 - ty * TILE };
+	}
+	clock_gettime(CLOCK_MONOTONIC, &b);
+	fast.spent += (b.tv_sec - a.tv_sec) * 1000000LL + (b.tv_nsec - a.tv_nsec) / 1000;
+	fast.frames++;
+	if (n == 0)
+		return 0;
+	fast.last = vid.now;
+	return kdc_frame_publish(fast.k, dmg, n) == KDC_OK ? 1 : -1;
+}
+
+/* One look at Android's frame. Without a page flip one more look follows, for a frame that was
+ * still being drawn at the last one, then only a rare one. */
+static int fast_tick(const uint8_t *src, int flipped, int whole)
+{
+	static int ticks;
+	int rc = 0;
+	if (flipped || fast.again || ++ticks >= 40) {
+		ticks = 0;
+		rc = fast_draw(src);
+		fast.again = flipped;
+	}
+	if (rc < 0)
+		return rc;
+	int64_t idle = vid.now - fast.last;
+	if (whole && idle > FAST_CLEAN_IDLE_MS && fast.worn > (int64_t)FAST_CLEAN_SCREENS * TW * TH) {
+		kdc_clean(fast.k);
+		fast.cleaned = vid.now;
+		fast.worn = 0;
+	}
+	return rc;
+}
+
 static void usage(const char *prog)
 {
 	fprintf(stderr,
@@ -677,6 +943,10 @@ static void usage(const char *prog)
 		"  --src-hz <N>       Refresh rate it reports; set before SurfaceFlinger starts\n"
 		"  --dither           4x4 ordered dither to the panel's 16 greys\n"
 		"  --video            Fast black/white (A2) updates for areas in constant motion\n"
+		"  --kdc              Draw video with kindle-kdc: smoother, Paperwhite 5 only\n"
+		"  --fast-app-file <path> While it exists a video app is in front: react to motion sooner, never blink\n"
+		"  --refresh-file <path> When this file appears, remove it and redraw the whole screen\n"
+		"  --fast-file <path> While this file exists, draw the whole screen that way (with --kdc)\n"
 		"  --flash-pages <N>  One cleaning flash every N page changes (default 40, 0 = never)\n"
 		"  --log              Print every refresh: U time #id x y w h waveform mode reason, D = done\n",
 		prog);
@@ -684,7 +954,7 @@ static void usage(const char *prog)
 
 int main(int argc, char **argv)
 {
-	const char *fb_path = "/dev/fb0", *src_path = NULL;
+	const char *fb_path = "/dev/fb0", *src_path = NULL, *fast_file = NULL, *fast_app_file = NULL, *refresh_file = NULL;
 	int src_hz = 0, flash_pages = 40, dither = 0, print_res = 0;
 
 	for (int i = 1; i < argc; i++) {
@@ -696,6 +966,10 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--flash-pages") && i + 1 < argc) flash_pages = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--dither")) dither = 1;
 		else if (!strcmp(argv[i], "--video")) vid.enabled = 1;
+		else if (!strcmp(argv[i], "--kdc")) fast.enabled = 1;
+		else if (!strcmp(argv[i], "--fast-file") && i + 1 < argc) fast_file = argv[++i];
+		else if (!strcmp(argv[i], "--fast-app-file") && i + 1 < argc) fast_app_file = argv[++i];
+		else if (!strcmp(argv[i], "--refresh-file") && i + 1 < argc) refresh_file = argv[++i];
 		else if (!strcmp(argv[i], "--log")) g_log = 1;
 		else { usage(argv[0]); return 1; }
 	}
@@ -747,6 +1021,9 @@ int main(int argc, char **argv)
 	size_t frame = (size_t)g_dstride * (size_t)H, sframe = (size_t)g_sstride * (size_t)H;
 	g_fbmem = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, g_fb, 0);
 	uint8_t *smem = mmap(NULL, sfix.smem_len, PROT_READ, MAP_SHARED, sfd, 0);
+	g_sfd = sfd;
+	g_smem = smem;
+	g_smem_len = sfix.smem_len;
 	g_want = calloc(1, frame);
 	g_shown = calloc(1, frame);
 	g_copy = malloc(sframe);
@@ -771,6 +1048,8 @@ int main(int argc, char **argv)
 	int first = 1, torn = 0, ticks = 0, phase = 0;
 	uint32_t seen = 0;
 	int64_t t_first = 0, t_last = 0;    /* oldest change not drawn yet, newest change */
+	int whole = 0;                      /* fast mode for the whole screen is on */
+	int64_t t_file = 0, t_refresh = 0;
 
 	while (g_running) {
 		size_t off = 0;
@@ -779,14 +1058,66 @@ int main(int argc, char **argv)
 		if (off + sframe > sfix.smem_len)
 			off = 0;
 		const uint8_t *src = smem + off;
+		g_page = svar.yoffset;
 		int flipped = svar.yoffset != seen;
 		vid.now = now_ms();
 
+		if (refresh_file && vid.now - t_refresh > 200) {
+			t_refresh = vid.now;
+			if (unlink(refresh_file) == 0) {
+				if (whole) {
+					kdc_clean(fast.k);
+				} else {
+					fast_stop("refresh");
+					vid.active = 0;
+					first = 1;
+				}
+			}
+		}
+
+		if (fast.enabled && fast_file && !first && vid.now - t_file > 300) {
+			t_file = vid.now;
+			int on = access(fast_file, F_OK) == 0;
+			int app = fast_app_file && access(fast_app_file, F_OK) == 0;
+			if (app != vid.app)
+				fprintf(stderr, "pw5-eink-bridge: video app %s\n", app ? "in front" : "gone");
+			vid.app = app;
+			if (on && !whole && vid.now >= fast.retry) {
+				fast_stop("whole screen");
+				vid.active = 0;
+				whole = fast_start(src, screen, 1);
+				if (!whole && memchr(g_shown, 1, frame))
+					first = 1;
+				memset(dirty, 0, sizeof(dirty));
+				seen = svar.yoffset;
+			} else if (!on && whole) {
+				fast_stop("switched off");
+				whole = 0;
+				first = 1;
+			} else if (!on) {
+				fast.retry = 0;
+			}
+		}
+		if (whole) {
+			seen = svar.yoffset;
+			if (fast_tick(src, flipped, 1) < 0) {
+				fast_stop(kdc_last_error(fast.k));
+				fast.retry = vid.now + FAST_RETRY_MS;
+				whole = 0;
+				first = 1;
+			}
+			memset(vid.last, 0, sizeof(vid.last));
+			usleep(vid.now - fast.last > 2000 ? 15000 : 5000);
+			continue;
+		}
+
 		int vc = vid.enabled && !first ? video_track() : 0;
 		if (vc < 0) {
-			/* Motion stopped: one clean grey redraw of that area. A2 leaves strong traces. */
+			/* Motion stopped: greys again. This does not blink; clean_worn() removes the traces
+			 * once the whole screen has been still for a while. */
 			struct rect v = vid.r;
 			int c, s;
+			fast_stop("video over");
 			fprintf(stderr, "pw5-eink-bridge: video off, %d frames in %lld ms\n", vid.frames,
 			        (long long)(vid.now - vid.start));
 			flight_drain();
@@ -797,13 +1128,28 @@ int main(int argc, char **argv)
 			read_frame(src, 0, dither);
 			memset(vid.last, 0, sizeof(vid.last));
 			put_rect(&v, &c, &s);
-			mark_drawn(&v, 1);
-			send_update(v, WAVEFORM_MODE_GC16, UPDATE_MODE_FULL, "video-end", c);
+			mark_drawn(&v, 0);
+			for (int y = v.y0; y < v.y1; y += TILE)
+				for (int x = v.x0; x < v.x1; x += TILE)
+					draws[y / TILE][x / TILE] = CLEAN_DRAWS;
+			t_last = now_ms();
+			send_update(v, WAVEFORM_MODE_GL16, UPDATE_MODE_PARTIAL, "video-end", c);
 		} else if (vc > 0) {
 			fprintf(stderr, "pw5-eink-bridge: video on, %dx%d+%d+%d\n", vid.r.x1 - vid.r.x0,
 			        vid.r.y1 - vid.r.y0, vid.r.x0, vid.r.y0);
+			fast_stop("larger area");
+			fast_start(src, vid.r, 0);
 		}
-		if (vid.active && (vc > 0 || flipped)) {
+		if (vid.active && fast.k) {
+			int rc = fast_tick(src, flipped, 0);
+			vid.frames += rc > 0;
+			if (rc < 0) {
+				fast_stop(kdc_last_error(fast.k));
+				fast.retry = vid.now + FAST_RETRY_MS;
+				vc = 1;         /* go on with plain A2, starting from any grey */
+			}
+		}
+		if (vid.active && !fast.k && (vc > 0 || flipped)) {
 			/* A2 only moves between black and white; DU gets there from any grey. Waiting for
 			 * each update keeps the panel's queue empty and sets the frame rate. */
 			struct rect d;
@@ -831,7 +1177,7 @@ int main(int argc, char **argv)
 			seen = svar.yoffset;
 			int changed = read_frame(src, first, dither);
 			/* Flipped while we read: this page may be half drawn, so read the new one too */
-			torn = ioctl(sfd, FBIOGET_VSCREENINFO, &svar) == 0 && svar.yoffset != seen;
+			torn = g_page != seen || (ioctl(sfd, FBIOGET_VSCREENINFO, &svar) == 0 && svar.yoffset != seen);
 			if (changed) {
 				t_last = now_ms();
 				if (t_first == 0)
@@ -850,7 +1196,7 @@ int main(int argc, char **argv)
 		int64_t now = now_ms();
 		if (memchr(dirty, 1, sizeof(dirty)) == NULL) {
 			t_first = 0;
-			if (t_last && now - t_last > CLEAN_IDLE_MS) {
+			if (t_last && now - t_last > CLEAN_IDLE_MS && !vid.active) {
 				t_last = 0;
 				clean_worn();
 			}
@@ -864,6 +1210,7 @@ int main(int argc, char **argv)
 	}
 
 	fprintf(stderr, "pw5-eink-bridge: shutting down\n");
+	fast_stop("exit");
 	flight_drain();
 	return 0;
 }

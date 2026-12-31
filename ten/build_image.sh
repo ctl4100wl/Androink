@@ -5,8 +5,12 @@ H=$(cd "$(dirname "$0")" && pwd)
 P=$(dirname "$H")
 O=$H/src/out/target/product/pw5
 R=$H/rootfs
-IMG=$H/dist/android10-pw5.ext4
+KINDLE=${KINDLE:-pw5}          # pw6 after a build with KINDLE=pw6
+IMG=$H/dist/android10-$KINDLE.ext4
 [ -d "$O/system/framework" ] || { echo "Build Android first (build.sh)"; exit 1; }
+# the last build must be for the same Kindle: their kernels speak different binder protocols
+B32=$(grep -c '"Binder32bit": *true' "$H/src/out/soong/soong.variables" || true)
+[ "$KINDLE:$B32" = pw5:1 ] || [ "$KINDLE:$B32" = pw6:0 ] || { echo "the last build was not for $KINDLE"; exit 1; }
 [ -d "$O/system/vendor" ] || { echo "no vendor folder in /system"; exit 1; }
 mkdir -p "$H/dist" "$R"
 
@@ -35,6 +39,8 @@ for f in netd ndc vold vdc wificond healthd dnsmasq pppd mtpd racoon iptables ip
 done
 # The Kindle's kernel cannot be assumed to accept Google's syscall filters for media services
 gone system/etc/seccomp_policy system/vendor/etc/seccomp_policy apex/com.android.media/etc/seccomp_policy apex/com.android.media.swcodec system/recovery-from-boot.p
+# An older build may have left this: nothing here runs that service, and mediaserver would wait for it
+gone system/etc/vintf/manifest/manifest_media_c2_software.xml
 # Test-only and useless-here apps
 for a in CtsShimPrebuilt CtsShimPrivPrebuilt CompanionDeviceManager; do gone "system/app/$a" "system/priv-app/$a"; done
 
@@ -56,6 +62,31 @@ cat "$O/root/default.prop" "$O/system/build.prop" > "$R/system/build.prop"
 install -m 0644 "$H/device/pw5/pw5.prop" "$R/system/etc/pw5.prop"
 install -D -m 0644 "$P/oreo/device/pw5/wallpaper.png" "$R/system/media/wallpaper.png"
 install -D -m 0644 "$H/exit-app/ExitToKindle.apk" "$R/system/app/ExitToKindle/ExitToKindle.apk"
+# KOReader, the official Android build (AGPL 3). Android does not unpack the libraries of system apps itself.
+KO=koreader-android-arm-v2026.07.1.apk
+[ -f "$H/koreader/$KO" ] || curl -fL --create-dirs -o "$H/koreader/$KO" "https://github.com/koreader/koreader/releases/download/v2026.07.1/$KO"
+echo "37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93  $H/koreader/$KO" | sha256sum -c --quiet
+install -D -m 0644 "$H/koreader/$KO" "$R/system/app/KOReader/KOReader.apk"
+python3 -I - "$H/koreader/$KO" "$R/system/app/KOReader/lib/arm" <<'PY'
+import os, sys, zipfile
+os.makedirs(sys.argv[2], exist_ok=True)
+with zipfile.ZipFile(sys.argv[1]) as z:
+    for n in z.namelist():
+        if n.startswith('lib/armeabi-v7a/') and n.endswith('.so'):
+            open(os.path.join(sys.argv[2], os.path.basename(n)), 'wb').write(z.read(n))
+PY
+mkdir -p "$R/system/etc/default-permissions"
+cat > "$R/system/etc/default-permissions/koreader.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- KOReader keeps its settings and books on the shared storage and does not start without it -->
+<exceptions>
+    <exception package="org.koreader.launcher">
+        <permission name="android.permission.READ_EXTERNAL_STORAGE" fixed="false"/>
+        <permission name="android.permission.WRITE_EXTERNAL_STORAGE" fixed="false"/>
+    </exception>
+</exceptions>
+XML
+chmod 0755 "$R/system/etc/default-permissions"; chmod 0644 "$R/system/etc/default-permissions/koreader.xml"
 install -m 0644 "$P"/aosp/cacerts-extra/* "$R/system/etc/security/cacerts/"
 
 # Keep this PC's user name, host name and folders out of the image

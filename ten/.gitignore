@@ -25,5 +25,8 @@
 /ui/initrd.list
 /uitest/initrd.list
 __pycache__/
-*.ko
+/ui/mod/*.ko
+/uitest/mod/*.ko
 /uitest/view
+!/art/cover.png
+!/art/logo.png
