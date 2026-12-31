@@ -26,6 +26,7 @@ pw5::Format toFormat(PixelFormat f) {
         case PIXEL_FORMAT_RGBX_8888: return pw5::Format::RGBX;
         case PIXEL_FORMAT_BGRA_8888: return pw5::Format::BGRA;
         case PIXEL_FORMAT_RGB_565: return pw5::Format::RGB565;
+        case HAL_PIXEL_FORMAT_YV12: return pw5::Format::VIDEO;
     }
     return pw5::Format::UNKNOWN;
 }

@@ -5,7 +5,7 @@ H=$(cd "$(dirname "$0")" && pwd); P=$(dirname "$H"); K=${KINDLE:-pw5}
 [ "$K" = pw5 ] && D=$P/android10 || D=$P/android10-$K
 IMG=android10-$K.ext4
 mkdir -p "$D"/{apks,documents,extensions}
-[ "$K" = pw6 ] && M=$P/pw6/dist || M=$P/dist
+[ "$K" = pw6 ] && M=$P/dist/pw6 || M=$P/dist
 cp "$M"/{ashmem_linux.ko,vfb_pw5.ko} "$D/"
 "$P/tools/gcc-arm-8.3/bin/arm-linux-gnueabihf-strip" --strip-debug "$D"/*.ko  # drops this PC's paths
 cp "$P/oreo/bridge/pw5-eink-bridge" "$H/native/pw5-touch-guard" "$D/"

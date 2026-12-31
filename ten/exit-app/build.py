@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build ExitToKindle.apk without the Android SDK: smali + a tiny binary-XML writer + openssl."""
-import base64, hashlib, os, struct, subprocess, zipfile
+import base64, hashlib, os, shutil, struct, subprocess, zipfile
 D = os.path.dirname(os.path.abspath(__file__)); P = os.path.dirname(os.path.dirname(D))
 NS = "http://schemas.android.com/apk/res/android"
 IDS = {"label": 0x01010001, "icon": 0x01010002, "name": 0x01010003, "theme": 0x01010000,
@@ -60,7 +60,9 @@ def axml(tree):
 
 def main():
     os.chdir(D); os.makedirs("out", exist_ok=True)
-    subprocess.run([f"{P}/tools/jre/bin/java", "-jar", f"{P}/tools/smali-2.5.2.jar", "a", "-a", "22", "-o", "out/classes.dex", "smali"], check=True)
+    java = f"{P}/tools/jre/bin/java"
+    if not os.path.exists(java): java = shutil.which("java")
+    subprocess.run([java, "-jar", f"{P}/tools/smali-2.5.2.jar", "a", "-a", "22", "-o", "out/classes.dex", "smali"], check=True)
     if not os.path.exists("key.pem"):
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "10000",
                         "-subj", "/CN=pw5-exit", "-keyout", "key.pem", "-out", "cert.pem"], check=True, stderr=subprocess.DEVNULL)

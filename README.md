@@ -19,10 +19,12 @@ By hand: download `Android10-PW5.zip` from [releases](../../releases) and follow
 
 ## Build
 
-Requires Linux and significant disk space for the AOSP tree. Untested from a fresh clone; `ten/build.sh` expects host build libs in `oreo/host/root`, so install standard AOSP build packages instead.
+**On GitHub, no PC needed:** open Actions > *Android 10 image* > *Run workflow* and pick the Kindle. The zip and the update file appear under *Artifacts* when it is done. Pushes that change the image build it too, and a tag named `android10-v...` also makes a draft release. In a fork, enable Actions first; Via is taken from this fork's latest release and left out if there is none.
+
+**On your own PC:** Linux with about 100 GB free. [`android10.yml`](.github/workflows/android10.yml) lists the packages to install.
 
 ```sh
-./fetch_tools.sh && ./fetch_tools.sh kernel
+./fetch_tools.sh ten
 cd ten
 ./fetch_source.sh          # AOSP source -> ten/src
 for f in native/*.c; do ../tools/gcc-arm-8.3/bin/arm-linux-gnueabihf-gcc -O2 -static -o "${f%.c}" "$f" -lpthread; done

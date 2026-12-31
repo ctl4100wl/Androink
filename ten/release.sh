@@ -9,7 +9,7 @@ echo "Put .apk files here (32-bit ARM). They install when Android starts." > "$T
 rsync -a "$D/documents" "$D/extensions" "$T/"
 cp "$H/NOTICE.txt" "$T/"
 [ "$K" = pw5 ] && cp "$H/GUIDE.md" "$T/" || cp "$H/GUIDE-$K.md" "$T/GUIDE.md"
-cp "$P/kernel/COPYING" "$T/source/"
+if [ -f "$P/kernel/COPYING" ]; then cp "$P/kernel/COPYING" "$T/source/"; else cp "$P/LICENSE" "$T/source/COPYING"; fi
 rsync -a "$H"/{PLAN.md,GUIDE*.md,NOTICE.txt,apply_patches.py,get_webview.py,build.sh,build_image.sh,package.sh,release.sh,make_update.sh,fetch_source.sh,art,java,scripts,device,kindle} "$T/source/ten/"
 rsync -a --include='*/' --include='*.c' --include='*.cpp' --include='*.h' --exclude='*' "$H/native" "$T/source/ten/"
 rsync -aR --exclude='*.pem' --exclude='*.apk' --exclude=out "$H/./exit-app" "$T/source/ten/"
@@ -19,10 +19,12 @@ rsync -a --exclude='*.mod.c' --include='*/' --include='*.c' --include='*.h' --in
 rsync -a --exclude=.git --exclude='*.o' "$P/kdc/" "$T/source/kdc/"
 cp "$P"/modules/build_*.sh "$T/source/modules/"
 (cd "$T/android10" && mv ../documents . && sha256sum -c --quiet SHA256SUMS && mv documents ..)
+if [ -z "${CI:-}" ]; then   # a build server has no private names
 # The public address of the project holds the account's name; nothing else may
 for f in $(grep -rlaF -e "$(id -un)" -e "$(hostname)" "$T"); do
     if sed -E 's#(github|raw\.githubusercontent)\.com/[a-z0-9]+/[Aa]ndroink##g' "$f" | grep -qaF -e "$(id -un)" -e "$(hostname)"; then echo "private data found: $f"; exit 1; fi
 done
+fi
 if find "$T" -name '*.pem' -o -name '*.pk8' -o -name '.git' | grep .; then echo "keys found"; exit 1; fi
 (cd "$T" && 7z a -tzip -mx=5 -bso0 -bsp0 "$Z" .)
 (cd "$P/release" && sha256sum "$(basename "$Z")" > "$(basename "$Z").sha256")

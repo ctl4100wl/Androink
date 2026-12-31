@@ -8,18 +8,21 @@
 #include <string.h>
 
 #include <algorithm>
+#include <memory>
+#include <vector>
 
 namespace pw5 {
 
 // Every pixel is worked on as 0xAABBGGRR, which is RGBA_8888 in memory.
-enum class Format { RGBA, RGBX, BGRA, RGB565, UNKNOWN };
+// VIDEO is YV12 from a decoder, of which only the brightness is drawn: the panel shows no colors.
+enum class Format { RGBA, RGBX, BGRA, RGB565, VIDEO, UNKNOWN };
 
 struct Image {
     void* bits = nullptr;
     int width = 0, height = 0;
     int stride = 0;  // in pixels
     Format format = Format::UNKNOWN;
-    int bytes() const { return format == Format::RGB565 ? 2 : 4; }
+    int bytes() const { return format == Format::VIDEO ? 1 : format == Format::RGB565 ? 2 : 4; }
     uint8_t* row(int y) const {
         return static_cast<uint8_t*>(bits) + size_t(y) * size_t(stride) * size_t(bytes());
     }
@@ -45,6 +48,9 @@ struct Affine {
         return true;
     }
 };
+
+// formats without transparency
+inline bool noAlpha(Format f) { return f == Format::RGBX || f == Format::RGB565 || f == Format::VIDEO; }
 
 struct Clip {
     int left, top, right, bottom;
@@ -74,6 +80,12 @@ inline uint16_t to565(uint32_t p) {
     return uint16_t(((p & 0xf8u) << 8) | ((p >> 5) & 0x7e0u) | ((p >> 19) & 0x1fu));
 }
 
+// video brightness runs from 16 to 235
+inline uint32_t fromLuma(uint32_t y) {
+    const int v = (int(y) - 16) * 298 + 128;
+    return 0xff000000u | uint32_t(v < 0 ? 0 : v > (255 << 8) ? 255 : v >> 8) * 0x010101u;
+}
+
 // p * a / 255 for all four channels, rounded; exact for a = 0 and a = 255
 inline uint32_t scale(uint32_t p, uint32_t a) {
     uint32_t rb = (p & 0xff00ffu) * a + 0x800080u;
@@ -90,6 +102,7 @@ inline uint32_t fetch(const Image& m, int x, int y) {
     x = std::min(std::max(x, 0), m.width - 1);
     y = std::min(std::max(y, 0), m.height - 1);
     const uint8_t* r = m.row(y);
+    if (m.format == Format::VIDEO) return fromLuma(r[x]);
     if (m.format == Format::RGB565) return from565(reinterpret_cast<const uint16_t*>(r)[x]);
     const uint32_t p = reinterpret_cast<const uint32_t*>(r)[x];
     if (m.format == Format::BGRA) return swapRB(p);
@@ -124,7 +137,9 @@ inline uint32_t applyMatrix(uint32_t p, const float* m) {
 
 inline void loadRow(const Image& m, int x, int y, int n, uint32_t* out) {
     const uint8_t* r = m.row(y) + size_t(x) * size_t(m.bytes());
-    if (m.format == Format::RGB565) {
+    if (m.format == Format::VIDEO) {
+        for (int i = 0; i < n; i++) out[i] = fromLuma(r[i]);
+    } else if (m.format == Format::RGB565) {
         const uint16_t* s = reinterpret_cast<const uint16_t*>(r);
         for (int i = 0; i < n; i++) out[i] = from565(s[i]);
     } else if (m.format == Format::BGRA) {
@@ -177,11 +192,65 @@ inline Clip coverage(const Affine& t, const Clip& clip) {
 inline bool hidesAll(const Layer& l, const Clip& clip) {
     if (!axisAligned(l.unitToOut)) return false;
     if (l.blend && (l.alpha < 1 ||
-            (l.image && !l.opaque && l.image->format != Format::RGBX && l.image->format != Format::RGB565)))
+            (l.image && !l.opaque && !noAlpha(l.image->format))))
         return false;
     const Clip c = coverage(l.unitToOut, clip);
     return c.left == clip.left && c.top == clip.top && c.right == clip.right && c.bottom == clip.bottom;
 }
+
+// Scales video, upright or turned by 90 degrees, with integers only. A frame covers the screen many
+// times per second, and the general way above takes some 50 ms for that on the Kindle.
+class VideoScaler {
+public:
+    // t: output pixels to image pixels. The first output pixel's center is at (sx, sy) there.
+    VideoScaler(const Image& m, const Affine& t, int n) : mImage(m), mTurned(!near(t.b, 0)) {
+        mStep = mTurned ? t.b : t.a;
+        mLength = mTurned ? m.height : m.width;
+        mAcross.resize(size_t(mLength) + 1);
+        mAt.resize(size_t(n));
+        mWeight.resize(size_t(n));
+    }
+    void row(float sx, float sy, bool filter, uint32_t* out) {
+        const float along = mTurned ? sy : sx, side = mTurned ? sx : sy;
+        if (!(fabsf(along - mFirst) < 0.004f)) {
+            mFirst = along;
+            for (size_t i = 0; i < mAt.size(); i++) {
+                const float at = along + mStep * float(i) - (filter ? 0.5f : 0);
+                const float lo = floorf(at);
+                mAt[i] = uint16_t(std::min(std::max(int(lo), 0), mLength - 1));
+                mWeight[i] = !filter || lo < 0 ? 0 : uint16_t((at - lo) * 256);
+            }
+        }
+        const int limit = (mTurned ? mImage.width : mImage.height) - 1;
+        const float at = side - (filter ? 0.5f : 0), lo = floorf(at);
+        const int a = std::min(std::max(int(lo), 0), limit), b = std::min(a + 1, limit);
+        const uint32_t w = !filter || lo < 0 ? 0 : uint32_t((at - lo) * 256);
+        uint8_t* const across = mAcross.data();
+        if (mTurned) {
+            const uint8_t* p = mImage.row(0);
+            for (int i = 0; i < mLength; i++, p += mImage.stride)
+                across[i] = uint8_t((p[a] * (256 - w) + p[b] * w) >> 8);
+        } else {
+            const uint8_t *p = mImage.row(a), *q = mImage.row(b);
+            const uint16_t w1 = uint16_t(w), w0 = uint16_t(256 - w);
+            for (int i = 0; i < mLength; i++) across[i] = uint8_t(uint16_t(p[i] * w0 + q[i] * w1) >> 8);
+        }
+        across[mLength] = across[mLength - 1];
+        for (size_t i = 0; i < mAt.size(); i++) {
+            const uint32_t k = mWeight[i];
+            const uint8_t* p = across + mAt[i];
+            out[i] = fromLuma((p[0] * (256 - k) + p[1] * k) >> 8);
+        }
+    }
+
+private:
+    const Image& mImage;
+    const bool mTurned;
+    float mStep, mFirst = NAN;
+    int mLength;
+    std::vector<uint8_t> mAcross;
+    std::vector<uint16_t> mAt, mWeight;
+};
 
 // line must hold 2 * out.width pixels
 inline void drawLayer(const Image& out, const Clip& clip, const Layer& l, uint32_t* line) {
@@ -231,10 +300,14 @@ inline void drawLayer(const Image& out, const Clip& clip, const Layer& l, uint32
     const bool plain = rect && fabsf(toImage.a - 1) * n < 0.25f && fabsf(toImage.d - 1) * (box.bottom - box.top) < 0.25f &&
             nearInt(sx - 0.5f) && nearInt(sy - 0.5f) && ix >= 0 && iy >= 0 && ix + n <= m.width &&
             iy + box.bottom - box.top <= m.height;
-    const bool solid = l.opaque || m.format == Format::RGBX || m.format == Format::RGB565;
+    const bool solid = l.opaque || noAlpha(m.format);
     const bool replace = !l.blend || (solid && alpha == 255);
     const bool same = plain && replace && !l.colorMatrix && alpha == 255 &&
             m.format == out.format && (m.format != Format::RGBA || !l.opaque) && (solid || l.premultiplied);
+
+    std::unique_ptr<VideoScaler> video;
+    if (m.format == Format::VIDEO && !plain && rect && axisAligned(toImage) && m.width < 65536 && m.height < 65536)
+        video.reset(new VideoScaler(m, toImage, n));
 
     for (int y = box.top; y < box.bottom; y++) {
         if (same) {
@@ -244,6 +317,9 @@ inline void drawLayer(const Image& out, const Clip& clip, const Layer& l, uint32
         }
         if (plain) {
             loadRow(m, ix, iy + y - box.top, n, line);
+        } else if (video) {
+            toImage.map(box.left + 0.5f, y + 0.5f, &sx, &sy);
+            video->row(sx, sy, l.filter, line);
         } else {
             toImage.map(box.left + 0.5f, y + 0.5f, &sx, &sy);
             for (int i = 0; i < n; i++) {

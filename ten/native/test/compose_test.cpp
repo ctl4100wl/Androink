@@ -135,6 +135,30 @@ int main() {
         for (int i = 0; i < 20; i++) { draw(out, a); draw(out, b); }
         printf("full page: %.2f ms on this PC\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count() / 20);
     }
+    { // video: upright and turned, against the general way; and the whole range of brightness
+        const int w = 640, h = 360;
+        std::vector<uint8_t> luma(size_t(w * h));
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) luma[size_t(y * w + x)] = uint8_t(16 + (x * 7 + y * 3) % 220);
+        Image v; v.bits = luma.data(); v.width = w; v.height = h; v.stride = w; v.format = Format::VIDEO;
+        CHECK(fromLuma(16) == 0xff000000u); CHECK(fromLuma(235) == 0xffffffffu); CHECK(fromLuma(0) == 0xff000000u);
+        const Affine places[] = {{1236, 0, 0, 695, 0, 400}, {0, 1648, -1236, 0, 1236, 0}, {0, -1648, 1236, 0, 0, 1648}, {-1236, 0, 0, -695, 1236, 1000}};
+        for (const Affine& p : places) {
+            Buf out(1236, 1648, Format::RGBA, 0xff00ff00u);
+            Layer l = place(v, 0, 0, 1, 1); l.unitToOut = p; l.filter = true;
+            const auto t = std::chrono::steady_clock::now();
+            draw(out, l);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+            Affine toUnit; p.invert(&toUnit); const Affine q = l.unitToImage * toUnit;
+            int worst = 0;
+            for (int y = 0; y < 1648; y += 3) for (int x = 0; x < 1236; x += 3) {
+                if (out.at(x, y) == 0xff00ff00u) continue;
+                float sx, sy; q.map(x + 0.5f, y + 0.5f, &sx, &sy);
+                worst = std::max(worst, abs(int(bilinear(v, sx, sy) & 255) - int(out.at(x, y) & 255)));
+            }
+            printf("video: off by at most %d, %.2f ms on this PC\n", worst, ms);
+            CHECK(worst <= 5);
+        }
+    }
     printf("%d passed, %d failed\n", passes, fails);
     return fails != 0;
 }
