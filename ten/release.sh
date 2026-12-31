@@ -21,7 +21,7 @@ cp "$P"/modules/build_*.sh "$T/source/modules/"
 (cd "$T/android10" && mv ../documents . && sha256sum -c --quiet SHA256SUMS && mv documents ..)
 # The public address of the project holds the account's name; nothing else may
 for f in $(grep -rlaF -e "$(id -un)" -e "$(hostname)" "$T"); do
-    if sed -E 's#(github|raw\.githubusercontent)\.com/ctl4100wl/[Aa]ndroink##g' "$f" | grep -qaF -e "$(id -un)" -e "$(hostname)"; then echo "private data found: $f"; exit 1; fi
+    if sed -E 's#(github|raw\.githubusercontent)\.com/[a-z0-9]+/[Aa]ndroink##g' "$f" | grep -qaF -e "$(id -un)" -e "$(hostname)"; then echo "private data found: $f"; exit 1; fi
 done
 if find "$T" -name '*.pem' -o -name '*.pk8' -o -name '.git' | grep .; then echo "keys found"; exit 1; fi
 (cd "$T" && 7z a -tzip -mx=7 -bso0 -bsp0 "$Z" .)

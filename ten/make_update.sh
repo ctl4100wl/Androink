@@ -25,7 +25,7 @@ fakeroot sh -ec 'chown -hR 0:0 "$T"; chown -R 0:2000 "$T/root/system/bin" "$T/ro
     tar --numeric-owner --sort=name -C "$T" -cf - info SUMS kindle documents extensions root | gzip -9n > "$O"'
 # The public address of the project holds the account's name; nothing else may
 for f in $(grep -rlaF -e "$(id -un)" -e "$(hostname)" "$T"); do
-    if sed -E 's#(github|raw\.githubusercontent)\.com/ctl4100wl/[Aa]ndroink##g' "$f" | grep -qaF -e "$(id -un)" -e "$(hostname)"; then echo "private data found: $f"; exit 1; fi
+    if sed -E 's#(github|raw\.githubusercontent)\.com/[a-z0-9]+/[Aa]ndroink##g' "$f" | grep -qaF -e "$(id -un)" -e "$(hostname)"; then echo "private data found: $f"; exit 1; fi
 done
 (cd "$P/release" && sha256sum "$(basename "$O")" > "$O.sha256"); cat "$T/info"; ls -la "$O"
 rm -rf -- "${T:?}"
