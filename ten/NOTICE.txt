@@ -18,6 +18,8 @@ E-Ink Launcher by Modificator, changed (the home screen)
 KOReader v2026.07.1, the official Android build, not changed
                               https://github.com/koreader/koreader/tree/v2026.07.1
                                                                         AGPL 3.0
+Via browser 7.7.0 by Tu Yafeng, not changed (only in images built with it)
+                              https://viayoo.com                        proprietary, free of charge
 Root certificates             Mozilla's list
 
 Not made or endorsed by Amazon or Google.

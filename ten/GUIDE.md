@@ -42,6 +42,7 @@ Sound, Bluetooth, GPU. Android's Wi-Fi toggle and "Add network" do nothing. Vide
 
 - **Fails to start:** Kindle returns automatically after 15 minutes; check `android10/start.log`.
 - **Touch stops:** don't touch the screen for ~15 seconds; the touch guard resets the chip.
+- **Sleep:** press the power button. Press it again, or tap the screen, to wake Android, then swipe up.
 - **Frozen:** hold the power button to reboot (Android does not auto-start).
 - **SSH stop:** `RESTORE_UI=1 /mnt/us/android10/stop_android.sh`
 - **Logs:** `android10/logs/` (previous run in `android10/logs.old/`).

@@ -290,6 +290,13 @@ while :; do
             done
             : > /data/.pw5-noanim
         fi
+        # Once: stay on until the power button is pressed, and show the lock screen then. Images up to
+        # 0.3.1 fell asleep after 30 minutes and nothing could wake them; a kept /data still has that setting.
+        if [ ! -f /data/.pw5-sleepfix ]; then
+            [ "$(settings get system screen_off_timeout)" != 1800000 ] || settings put system screen_off_timeout 2147483647
+            locksettings set-disabled false >/dev/null 2>&1
+            : > /data/.pw5-sleepfix
+        fi
         # The test window on the PC (ui/window.sh) shows all animations
         if grep -q pw5anim /proc/cmdline; then
             for s in window_animation_scale transition_animation_scale animator_duration_scale; do

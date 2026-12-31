@@ -93,6 +93,11 @@ if [ "$CLEAN" = "1" ]; then
     rmmod ashmem_linux 2>/dev/null || true
 fi
 
+if [ -f /tmp/pw5-minfree ]; then
+    cat /tmp/pw5-minfree > /proc/sys/vm/min_free_kbytes 2>/dev/null
+    rm -f /tmp/pw5-minfree
+fi
+
 # 5. Drop the zram start_android.sh added, if any (the Kindle's own zram swap is left alone)
 if [ -f "$ZRAM_FILE" ]; then
     ZID="$(cat "$ZRAM_FILE")"

@@ -417,7 +417,7 @@ static int init_poll(void) {
     struct epoll_event epev;
 
     memset(&its, 0, sizeof(its));
-    its.it_value.tv_nsec = its.it_interval.tv_nsec = 500 * 1000 * 1000;
+    its.it_value.tv_nsec = its.it_interval.tv_nsec = 250 * 1000 * 1000;
     poll_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     if (poll_fd < 0 || timerfd_settime(poll_fd, 0, &its, NULL) < 0)
         return -1;
@@ -964,6 +964,96 @@ sub(DF, ('                controller -> controller.displayPreference(screen));\n
 """))
 # The main page was laid out below the navigation bar, which hid its last row, "About tablet"
 sub(SE + 'src/com/android/settings/homepage/SettingsHomepageActivity.java', ('View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE', 'View.SYSTEM_UI_FLAG_LAYOUT_STABLE'))
+
+# --- SwiftShader draws OpenGL on the CPU. For 32-bit ARM it compiled shaders for a chip without floating point;
+#     they did not link, and every app that uses OpenGL crashed (Discord did).
+sub('external/swiftshader/src/Reactor/LLVMReactor.cpp',
+    ('''#include <unordered_map>
+''', '''#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
+#include <cstring>
+#include <cmath>
+#include <unordered_map>
+'''),
+    ('''	class ExternalFunctionSymbolResolver
+''', '''#if defined(__arm__)
+	extern "C"
+	{
+		#define PW5_DECL(n) void n()
+		PW5_DECL(__aeabi_idiv); PW5_DECL(__aeabi_uidiv); PW5_DECL(__aeabi_idivmod); PW5_DECL(__aeabi_uidivmod);
+		PW5_DECL(__aeabi_ldivmod); PW5_DECL(__aeabi_uldivmod);
+		PW5_DECL(__aeabi_lmul); PW5_DECL(__aeabi_llsl); PW5_DECL(__aeabi_llsr); PW5_DECL(__aeabi_lasr);
+		PW5_DECL(__divsi3); PW5_DECL(__udivsi3); PW5_DECL(__modsi3); PW5_DECL(__umodsi3);
+		PW5_DECL(__aeabi_f2lz); PW5_DECL(__aeabi_f2ulz); PW5_DECL(__aeabi_l2f); PW5_DECL(__aeabi_ul2f);
+		#undef PW5_DECL
+	}
+	// the ARM versions take the size before the value
+	static void pw5_memset(void *p, size_t n, int c) { memset(p, c, n); }
+	static void pw5_memclr(void *p, size_t n) { memset(p, 0, n); }
+#endif
+
+	class ExternalFunctionSymbolResolver
+'''),
+    ('''			func_.emplace("truncf", reinterpret_cast<void*>(truncf));
+''', '''			func_.emplace("truncf", reinterpret_cast<void*>(truncf));
+#if defined(__arm__)
+			// PW5: LLVM calls these for operations 32-bit ARM has no instruction for
+			#define PW5_SYM(n) func_.emplace(#n, reinterpret_cast<void*>(n))
+			PW5_SYM(__aeabi_idiv); PW5_SYM(__aeabi_uidiv); PW5_SYM(__aeabi_idivmod); PW5_SYM(__aeabi_uidivmod);
+			PW5_SYM(__aeabi_ldivmod); PW5_SYM(__aeabi_uldivmod);
+			PW5_SYM(__aeabi_lmul); PW5_SYM(__aeabi_llsl); PW5_SYM(__aeabi_llsr); PW5_SYM(__aeabi_lasr);
+			PW5_SYM(__divsi3); PW5_SYM(__udivsi3); PW5_SYM(__modsi3); PW5_SYM(__umodsi3);
+			PW5_SYM(__aeabi_f2lz); PW5_SYM(__aeabi_f2ulz); PW5_SYM(__aeabi_l2f); PW5_SYM(__aeabi_ul2f);
+			#undef PW5_SYM
+			#define PW5_FN(n, type) func_.emplace(#n, reinterpret_cast<void*>(static_cast<type>(n)))
+			typedef float (*F1)(float); typedef float (*F2)(float, float); typedef float (*F3)(float, float, float);
+			PW5_FN(ceilf, F1); PW5_FN(roundf, F1); PW5_FN(rintf, F1); PW5_FN(sqrtf, F1);
+			PW5_FN(sinf, F1); PW5_FN(cosf, F1); PW5_FN(expf, F1); PW5_FN(exp2f, F1); PW5_FN(logf, F1); PW5_FN(log2f, F1);
+			PW5_FN(fmodf, F2); PW5_FN(powf, F2); PW5_FN(fminf, F2); PW5_FN(fmaxf, F2); PW5_FN(fmaf, F3);
+			#undef PW5_FN
+			func_.emplace("memcpy", reinterpret_cast<void*>(memcpy));
+			func_.emplace("memmove", reinterpret_cast<void*>(memmove));
+			func_.emplace("memset", reinterpret_cast<void*>(memset));
+			func_.emplace("__aeabi_memcpy", reinterpret_cast<void*>(memcpy));
+			func_.emplace("__aeabi_memcpy4", reinterpret_cast<void*>(memcpy));
+			func_.emplace("__aeabi_memcpy8", reinterpret_cast<void*>(memcpy));
+			func_.emplace("__aeabi_memmove", reinterpret_cast<void*>(memmove));
+			func_.emplace("__aeabi_memmove4", reinterpret_cast<void*>(memmove));
+			func_.emplace("__aeabi_memset", reinterpret_cast<void*>(pw5_memset));
+			func_.emplace("__aeabi_memset4", reinterpret_cast<void*>(pw5_memset));
+			func_.emplace("__aeabi_memset8", reinterpret_cast<void*>(pw5_memset));
+			func_.emplace("__aeabi_memclr", reinterpret_cast<void*>(pw5_memclr));
+			func_.emplace("__aeabi_memclr4", reinterpret_cast<void*>(pw5_memclr));
+			func_.emplace("__aeabi_memclr8", reinterpret_cast<void*>(pw5_memclr));
+#endif
+'''),
+    ('''			if(!expectAddr)
+			{
+''', '''			if(!expectAddr)
+			{
+				std::string why = llvm::toString(expectAddr.takeError());
+				#if defined(__ANDROID__)
+					__android_log_print(ANDROID_LOG_ERROR, "swiftshader", "cannot compile a shader: %s", why.c_str());
+				#endif
+'''),
+    ('''		// armv7-a requires compiler-rt routines; otherwise, compiled kernel
+		// might fail to link.
+''', '''		// PW5: setMArch("arm") alone means a chip without floating point, and nothing links then.
+		mattrs.push_back("+armv7-a");
+		mattrs.push_back("+neon");
+		mattrs.push_back("+vfp4");
+		mattrs.push_back("+hwdiv");
+		mattrs.push_back("+hwdiv-arm");
+'''))
+
+# The keyboard was at least 62% as tall as the screen is wide, almost half of the Kindle's screen. Now below a third.
+for v, m in (('values', '-61.8%p'), ('values-sw600dp', '-35.0%p')):
+    sub('packages/inputmethods/LatinIME/java/res/' + v + '/config.xml',
+        ('<fraction name="config_max_keyboard_height">46%p</fraction>', '<fraction name="config_max_keyboard_height">29%p</fraction>'),
+        ('<fraction name="config_min_keyboard_height">' + m + '</fraction>', '<fraction name="config_min_keyboard_height">-38%p</fraction>' if v == 'values' else '<fraction name="config_min_keyboard_height">-30%p</fraction>'))
+# The lock screen went back to sleep after 10 seconds, too soon for e-ink
+sub(UI + 'keyguard/KeyguardViewMediator.java', ('AWAKE_INTERVAL_DEFAULT_MS = 10000;', 'AWAKE_INTERVAL_DEFAULT_MS = 60000;'))
 
 # --- write only what is different, then put back files of an older version of this script
 STATE = HERE + '/.patched'

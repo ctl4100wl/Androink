@@ -3,9 +3,9 @@
     <!-- Ready to use at first start; no animations on e-ink -->
     <bool name="def_device_provisioned">true</bool>
     <bool name="def_user_setup_complete">true</bool>
-    <bool name="def_lockscreen_disabled">true</bool>
+    <bool name="def_lockscreen_disabled">false</bool>
     <bool name="def_wifi_on">true</bool>
-    <integer name="def_screen_off_timeout">1800000</integer>
+    <integer name="def_screen_off_timeout">2147483647</integer>
     <integer name="def_lockscreen_sounds_enabled">0</integer>
     <fraction name="def_window_animation_scale">0%</fraction>
     <fraction name="def_window_transition_scale">0%</fraction>

@@ -61,6 +61,10 @@ install -m 0644 "$H/device/pw5/manifest.xml" "$R/system/vendor/manifest.xml"
 cat "$O/root/default.prop" "$O/system/build.prop" > "$R/system/build.prop"
 install -m 0644 "$H/device/pw5/pw5.prop" "$R/system/etc/pw5.prop"
 install -D -m 0644 "$P/oreo/device/pw5/wallpaper.png" "$R/system/media/wallpaper.png"
+# A tap wakes the screen: on e-ink a sleeping Android looks frozen (pt_mt: PW5; other names do no harm)
+for n in pt_mt; do
+    printf 'touch.deviceType = touchScreen\ntouch.orientationAware = 1\ntouch.wake = 1\n' > "$R/system/usr/idc/$n.idc"
+done
 install -D -m 0644 "$H/exit-app/ExitToKindle.apk" "$R/system/app/ExitToKindle/ExitToKindle.apk"
 # KOReader, the official Android build (AGPL 3). Android does not unpack the libraries of system apps itself.
 KO=koreader-android-arm-v2026.07.1.apk
@@ -75,6 +79,12 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         if n.startswith('lib/armeabi-v7a/') and n.endswith('.so'):
             open(os.path.join(sys.argv[2], os.path.basename(n)), 'wb').write(z.read(n))
 PY
+# Via browser, not changed. It is not open source and has no fixed download address: put its APK in via/via.apk.
+# Without that file the image is built without Via.
+if [ -f "$H/via/via.apk" ]; then
+    echo "82e8e71f5c8387e829d2310f0c786a99f3f6229c50650921cab2d59c652d3130  $H/via/via.apk" | sha256sum -c --quiet
+    install -D -m 0644 "$H/via/via.apk" "$R/system/app/Via/Via.apk"
+fi
 mkdir -p "$R/system/etc/default-permissions"
 cat > "$R/system/etc/default-permissions/koreader.xml" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>

@@ -21,6 +21,7 @@ Requires 1.8 GB free. Copy to `/mnt/us/`:
 ## Troubleshooting
 
 - **Touch stops:** wait ~15 s without touching; the guard resets the chip (`logs/touch-guard.log`).
+- **Sleep:** press the power button. Press it again, or tap the screen, to wake Android, then swipe up.
 - **Frozen:** hold the power button to reboot (Android does not auto-start).
 - **Logs:** `android10/start.log` and `android10/logs/` (previous run in `logs.old/`).
 - **USB drive mode:** blocked while Android runs — never enable it during a session.

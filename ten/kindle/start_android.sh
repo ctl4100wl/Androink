@@ -190,6 +190,14 @@ echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
 ui_clear
 ui_log "[1/6] Kindle UI stopped (kernel $(uname -r))"
 
+# Keep some memory free: zram needs a little to swap something out, and with the Kindle's 4 MB it
+# runs dry and swapping fails.
+MINFREE="$(cat /proc/sys/vm/min_free_kbytes 2>/dev/null)"
+if [ -n "$MINFREE" ] && [ "$MINFREE" -lt 16384 ]; then
+    [ -f /tmp/pw5-minfree ] || echo "$MINFREE" > /tmp/pw5-minfree
+    echo 16384 > /proc/sys/vm/min_free_kbytes 2>/dev/null || true
+fi
+
 # 2. Swap lives in compressed RAM (zram), never on the eMMC: swapping there would wear it out.
 # The Kindle normally has its own 1GB zram already; only without one is a zram of our own added.
 if grep -q "^/dev/zram" /proc/swaps 2>/dev/null; then
@@ -404,14 +412,11 @@ if :; then
     mknod -m 0666 "$MNT/dev/fuse" c 10 229
 fi
 
-# Touch input devices (copy event* nodes for touchscreen)
+# Touchscreen and power button. Android needs the button to wake up again; powerd does not react
+# to it while the Kindle UI is stopped.
 for ev in /dev/input/event*; do
     [ -c "$ev" ] || continue
     base="$(basename "$ev")"
-    # The power button stays with the Kindle; two owners would fight over sleep.
-    case "$(cat "/sys/class/input/$base/device/name" 2>/dev/null)" in
-        *pwrkey*) continue ;;
-    esac
     if [ ! -c "$MNT/dev/input/$base" ]; then
         DEVNUM=$(stat -c '%t %T' "$ev" 2>/dev/null || true)
         if [ -n "$DEVNUM" ]; then
