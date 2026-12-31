@@ -61,8 +61,8 @@ install -m 0644 "$H/device/pw5/manifest.xml" "$R/system/vendor/manifest.xml"
 cat "$O/root/default.prop" "$O/system/build.prop" > "$R/system/build.prop"
 install -m 0644 "$H/device/pw5/pw5.prop" "$R/system/etc/pw5.prop"
 install -D -m 0644 "$P/oreo/device/pw5/wallpaper.png" "$R/system/media/wallpaper.png"
-# A tap wakes the screen: on e-ink a sleeping Android looks frozen (pt_mt: PW5; other names do no harm)
-for n in pt_mt; do
+# A tap wakes the screen: on e-ink a sleeping Android looks frozen (pt_mt: PW5 and PW6, fts_ts: the other touch chip of the PW6)
+for n in pt_mt fts_ts; do
     printf 'touch.deviceType = touchScreen\ntouch.orientationAware = 1\ntouch.wake = 1\n' > "$R/system/usr/idc/$n.idc"
 done
 install -D -m 0644 "$H/exit-app/ExitToKindle.apk" "$R/system/app/ExitToKindle/ExitToKindle.apk"
