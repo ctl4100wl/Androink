@@ -1200,6 +1200,7 @@ int main(int argc, char **argv)
 			memcpy(g_fbmem, g_want, frame);
 			memcpy(g_shown, g_want, frame);
 			memset(dirty, 0, sizeof(dirty));
+			memset(vid.last, 0, sizeof(vid.last));      /* reading it all again is not motion */
 			send_update(screen, WAVEFORM_MODE_GC16, UPDATE_MODE_FULL, "start", W * H);
 			first = 0;
 			t_first = 0;
