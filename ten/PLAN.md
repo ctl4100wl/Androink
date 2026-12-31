@@ -1,111 +1,85 @@
-# Android 10 on the Paperwhite 5: requirements and plan
+# Android 10 (PW5) notes
 
-Full AOSP 10 (`android-security-10.0.0_r75`), cut down by hand. Not Android Go. The 8.1 port in
-`../oreo` is the base for the fixes, the scripts and the test setup, and stays as it is.
+Stripped AOSP 10 (`android-security-10.0.0_r75`, not Go) built on top of the fixes, scripts, and test setup from `../oreo`. Swap uses zram only (never eMMC); never run while USB drive mode is active.
 
-## Is it possible?
+## Constraints
 
-Yes, but not by Google's rules, and memory is the real limit.
-
-| | Google asks for | Kindle |
+| Area | Android 10 CDD | Kindle PW5 |
 |---|---|---|
-| Memory, 32-bit, this screen size | 896 MB (CDD 7.6.1); 416 MB only for small qHD screens | 474 MB |
-| Graphics | OpenGL ES 1.1 and 2.0 | no GPU: screen drawn by the CPU, SwiftShader for apps |
-| Memory pressure (`lmkd`) | PSI, or vmpressure as fallback | neither set up; reads `/proc/meminfo` |
-| SELinux, seccomp | required | reported as disabled |
-| eBPF | only for devices first sold with Android 9 or later on 4.9+ | optional module `../modules/bpf_pw5` |
-| APEX | flattened form allowed on 10 | flattened: plain folders, no loop devices or dm-verity |
-| Binder | 64-bit interface for new devices | 32-bit interface, still in the 10 source |
+| RAM (32-bit, screen size) | 896 MB (416 MB only for small qHD) | 474 MB |
+| Graphics | OpenGL ES 1.1 / 2.0 | No GPU; CPU compositor, SwiftShader for apps |
+| `lmkd` pressure | PSI or vmpressure | Neither configured; polls `/proc/meminfo` |
+| SELinux / seccomp | Required | Reported disabled |
+| eBPF | Android 9+ launch devices on 4.9+ | Optional (`../modules/bpf_pw5`) |
+| APEX | Flattened allowed on 10 | Plain dirs (no loop devices or dm-verity) |
+| Binder | 64-bit interface for new devices | 32-bit interface (still in AOSP 10) |
 
-So it can never be certified. I found no published Android 10 build for 512 MB; the closest are
-LineageOS 17.1 builds for phones with 1 GB. Expect fewer apps kept open than on 8.1.
+## Required services and workarounds
 
-## What Android 10 needs to start
-
-"Blocks" means that `system_server` waits forever or crashes without it.
-
-| Needed | Without it | Answer here |
+| Component | Without it | Handling |
 |---|---|---|
-| `apexservice` (apexd) | package manager throws | `java/Pw5Stubs.java` |
-| `netd`, `dnsresolver` | waits forever | `java/Pw5Stubs.java`; the Kindle keeps its network |
-| `vold`, `storaged` | asks again every second, no storage | `java/Pw5Stubs.java`; reports built-in storage only |
-| health service | battery service waits forever | battery read from `/sys` |
-| suspend service | power manager waits forever | requests ignored; the Kindle decides when to sleep |
-| GLES 2 in SurfaceFlinger | aborts | `native/renderengine`: a CPU renderer |
-| `installd`, `keystore`, `servicemanager`, `hwservicemanager`, `logd`, `lmkd` | blocks | run, started by the init script |
-| `idmap2d` | overlays fail | runs |
-| `ashmemd` | shared memory fails | not run; apps open the device directly |
-| Installer, PermissionController, ExtServices, ExtShared, WebView | package manager throws, or apps crash | in the image |
-| `/apex/*`, bootstrap linker | nothing runs | plain folders, put in place by `build_image.sh` |
-| sockets `zygote`, `usap_pool_primary` | zygote stops | `native/pw5-unshare.c` and the init script |
-| Hardware bitmaps | launcher crashes from the second start on | `apply_patches.py`: ordinary bitmaps instead |
-| Codec 2.0 (`mediaswcodec`) | web pages stay blank | off; the older OMX codecs are used. It needs `/dev/ion`, see `../modules/ion_pw5` |
+| `apexservice` (`apexd`) | PackageManager throws | `java/Pw5Stubs.java` |
+| `netd`, `dnsresolver` | `system_server` hangs | `java/Pw5Stubs.java` (Kindle keeps networking) |
+| `vold`, `storaged` | Retry loop every second, no storage | `java/Pw5Stubs.java` (built-in storage only) |
+| Health HAL | BatteryService hangs | Reads from `/sys` |
+| Suspend HAL | PowerManager hangs | No-op (Kindle manages sleep) |
+| SurfaceFlinger GLES 2 | Aborts | `native/renderengine` CPU renderer |
+| `installd`, `keystore`, `servicemanager`, `hwservicemanager`, `logd`, `lmkd` | Blocks boot | Started by init script |
+| `idmap2d` | Overlays fail | Running |
+| `ashmemd` | Shared memory fails | Omitted; apps open `/dev/ashmem` directly |
+| Installer, PermissionController, ExtServices, ExtShared, WebView | PM throws / apps crash | Included |
+| `/apex/*`, bootstrap linker | Nothing executes | Plain dirs placed by `build_image.sh` |
+| `zygote`, `usap_pool_primary` sockets | Zygote exits | `native/pw5-unshare.c` + init script |
+| Hardware bitmaps | Launcher crashes on 2nd boot | Patched to software bitmaps in `apply_patches.py` |
+| Codec 2.0 (`mediaswcodec`) | Blank web pages | Disabled; uses OMX (`../modules/ion_pw5` adds `/dev/ion`) |
 
-The network stack runs inside `system_server` (`InProcessNetworkStack`), which saves a process.
+`InProcessNetworkStack` runs inside `system_server` to save a process.
 
-## What is left out
+## Stripped packages
 
-No package list of Google's is inherited, because Android 10 cannot remove an inherited package.
-`device/pw5/pw5.mk` names everything. Left out: phone, SMS, Bluetooth, NFC, camera, printing, live
-wallpaper, screen saver, backup, managed profiles, statsd, perfetto, incidentd, iorapd, gpuservice,
-gsid, update engine, vold, netd, wificond, healthd.
+`device/pw5/pw5.mk` lists packages explicitly without inheriting Google's defaults. Dropped: phone, SMS, Bluetooth, NFC, camera, printing, live wallpapers, screensaver, backup, managed profiles, `statsd`, `perfetto`, `incidentd`, `iorapd`, `gpuservice`, `gsid`, `update_engine`, `vold`, `netd`, `wificond`, `healthd`.
 
-The launcher is the stock `Launcher3`, without search bar, work tab and Google page, built as `Launcher3GoIconRecents`:
-the normal settings and widgets plus Google's light Recents list (icon, small picture, name, Clear all). The window
-animations of Quickstep are off, they need the GPU's render thread; apps open with the system's own transitions.
-Task pictures are taken at 10% (`config_lowRamTaskSnapshotsAndRecents`). `Bitmap.cpp` copies graphics buffers to
-ordinary bitmaps and back, so anything that wraps a screenshot works without a GPU.
+Launcher is `Launcher3` built as `Launcher3GoIconRecents` (no search bar, work tab, or feed; uses light Recents). Quickstep window animations are disabled (need GPU render thread). Task snapshots are scaled to 10% (`config_lowRamTaskSnapshotsAndRecents`). `Bitmap.cpp` copies graphic buffers to/from software bitmaps so screenshots work without a GPU.
 
-## State
+## Status
 
-| Step | State |
+| Item | Status |
 |---|---|
-| Source, product, trimmed package list | done, build system accepts it |
-| Launch patches (`apply_patches.py`) | written; see "Compiled" below |
-| CPU renderer | pixel code tested on the PC (44 checks) |
-| BPF module | 42 of 42 checks in QEMU; not tried on a Kindle |
-| Full image, init script for 10, first boot in QEMU | done: home screen, app list, Settings, web pages |
-| ION module | 52 of 52 checks in QEMU; not tried on a Kindle, not used by the image yet |
-| Clickable window on the PC | `ui/window.sh`; own viewer `ui/view.c`, because QEMU's window took two thirds of the emulated speed |
-| Boot animation | `device/pw5/bootanim`: AOSP's "android" logo, drawn by the CPU. `ANDROID_BOOTANIM=0` turns it off |
-| Wi-Fi and network shown to apps, microG, input, sound | to do, port from 8.1 |
-| Android's BPF calls sent to `/dev/pw5bpf`, smaller maps | to do, optional |
-| On the Kindle | to do, only after QEMU |
+| Source, product, package list | Done |
+| Patches (`apply_patches.py`) | Done |
+| CPU renderer | Unit tests pass (44 checks) |
+| Boot animation (`device/pw5/bootanim`) | CPU AOSP logo; disable with `ANDROID_BOOTANIM=0` |
+| Desktop test window | `ui/window.sh` + `ui/view.c` |
+| Real PW5 (`kindle/`, `package.sh`) | Working since 2026-12-28 (boot, touch, Exit, reboot, Wi-Fi, web) |
+| Touch chip stuck-finger issue | Workaround in `native/pw5-touch-guard.c` |
+| `bpf_pw5` module | 42/42 QEMU checks; untested on hardware, unused by image |
+| `ion_pw5` module | 52/52 QEMU checks; untested on hardware, unused by image |
 
-Memory in QEMU with 474 MB: about 214 MB available at the home screen, about 193 MB after opening Clock,
-Gallery, Files, Settings and a web page. These are PC numbers; the Kindle's own programs also need memory.
+QEMU memory (474 MB): ~214 MB free at home screen, ~193 MB free after Clock, Gallery, Files, Settings, and a web page (real Kindle also runs Kindle OS).
 
-Known gaps: YV12 video surfaces, an empty area where Settings has its search bar, a clock at 1970 on first start.
+**Known gaps:** YV12 video surfaces, blank area where Settings search bar sits, clock starts at 1970 on first boot.
 
-On the Kindle since 2026-12-28 (`kindle/`, `package.sh`): start, touch, Exit to Kindle, second start, Wi-Fi
-and web pages work. The touch chip once reported a finger that was not there; `native/pw5-touch-guard.c`
-resets it.
-
-Next:
-
-1. Sound from 8.1.
-2. microG.
-3. Optional: Codec 2.0 through the ION module; Android's BPF calls through the BPF module.
-
-## Rules that carry over
-
-zram only, never swap on the eMMC. Never run while USB drive mode is on. Existing installs stay
-untouched. Test in QEMU first.
+**TODO:**
+1. Port sound from 8.1.
+2. Port microG.
+3. Optional: Codec 2.0 via `ion_pw5`; route Android BPF calls to `/dev/pw5bpf` with smaller maps.
 
 ## Commands
 
-    ./fetch_source.sh        # download
-    ./build.sh nothing       # check the configuration
-    JOBS=5 ./build.sh        # build
-    ./try.sh 300             # make the image, boot it hidden in QEMU, wait up to 300 s
-    qemu/shot.sh out.png     # its screen;  qemu/log.sh 'command' = root shell in it
-    ui/window.sh [fresh]     # boot in a window: mouse = finger. "fresh" takes the newest image
-    cd native/test && g++ -std=c++17 -O2 compose_test.cpp -o /tmp/t && /tmp/t
+```sh
+./fetch_source.sh        # download AOSP
+./build.sh nothing       # check config
+JOBS=5 ./build.sh        # build
+./try.sh 300             # build image, boot headless in QEMU, wait up to 300 s
+qemu/shot.sh out.png     # screenshot; qemu/log.sh 'cmd' for root shell
+ui/window.sh [fresh]     # interactive QEMU window ("fresh" uses newest image)
+cd native/test && g++ -std=c++17 -O2 compose_test.cpp -o /tmp/t && /tmp/t
+```
 
-## Sources
+## References
 
-* Android 10 Compatibility Definition: https://source.android.com/docs/compatibility/10/android-10-cdd
-* APEX: https://source.android.com/docs/core/ota/apex
-* lmkd: https://source.android.com/docs/core/perf/lmkd
-* eBPF: https://source.android.com/docs/core/data/ebpf-traffic-monitor
-* Google's low-memory page is gone; its last text (March 2019) is in the docs repository, revision `02a62fc2`
+- [Android 10 CDD](https://source.android.com/docs/compatibility/10/android-10-cdd)
+- [APEX](https://source.android.com/docs/core/ota/apex)
+- [lmkd](https://source.android.com/docs/core/perf/lmkd)
+- [eBPF traffic monitor](https://source.android.com/docs/core/data/ebpf-traffic-monitor)
+- Low-memory doc (removed from live site; March 2019 revision `02a62fc2` in docs repo)

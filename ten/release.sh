@@ -19,7 +19,10 @@ rsync -a --exclude='*.mod.c' --include='*/' --include='*.c' --include='*.h' --in
 rsync -a --exclude=.git --exclude='*.o' "$P/kdc/" "$T/source/kdc/"
 cp "$P"/modules/build_*.sh "$T/source/modules/"
 (cd "$T/android10" && mv ../documents . && sha256sum -c --quiet SHA256SUMS && mv documents ..)
-if grep -rlaF -e "$(id -un)" -e "$(hostname)" "$T"; then echo "private data found"; exit 1; fi
+# The public address of the project holds the account's name; nothing else may
+for f in $(grep -rlaF -e "$(id -un)" -e "$(hostname)" "$T"); do
+    if sed -E 's#(github|raw\.githubusercontent)\.com/ctl4100wl/[Aa]ndroink##g' "$f" | grep -qaF -e "$(id -un)" -e "$(hostname)"; then echo "private data found: $f"; exit 1; fi
+done
 if find "$T" -name '*.pem' -o -name '*.pk8' -o -name '.git' | grep .; then echo "keys found"; exit 1; fi
 (cd "$T" && 7z a -tzip -mx=7 -bso0 -bsp0 "$Z" .)
 (cd "$P/release" && sha256sum "$(basename "$Z")" > "$(basename "$Z").sha256")

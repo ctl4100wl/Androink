@@ -1,53 +1,60 @@
+<p align="center"><img src="https://raw.githubusercontent.com/ctl4100wl/androink/main/docs/banner.png" alt="Androink" width="700"></p>
+
 # Androink: Android 10 branch
 
-Full Android 10 (AOSP `android-security-10.0.0_r75`, stripped, not Go) running in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix), beside the Kindle's own system.
+Full Android 10 (AOSP `android-security-10.0.0_r75`, stripped, not Go) in a chroot on a jailbroken **Kindle Paperwhite 5** (bellatrix).
 
-**This is an early debug build.** It runs on a real Paperwhite 5 with kernel `4.9.77-lab126`. The two kernel modules match that kernel only.
+Runs on a real Paperwhite 5 with kernel `4.9.77-lab126` (the kernel modules match that kernel only).
 
-**Works:** touch, Launcher3 with Recents, Settings, the Kindle's Wi-Fi inside Android, web pages.
-**Does not:** sound, Bluetooth, GPU, microG. Video is slow.
+**Works:** touch, an e-ink home screen, Settings, installing apps, Kindle Wi-Fi, web pages, KOReader.
+**Doesn't work:** sound, Bluetooth, GPU, microG. Video is slow.
 
 ## Install
 
-Download `Android10-PW5.zip` from the [releases](../../releases) and follow `GUIDE.md` inside it (also [here](ten/GUIDE.md)).
+The easy way is [Androink](installer/README.md): one file that installs, starts and updates Android on the Kindle. Get `Androink.sh` from [releases](../../releases).
 
-**Never use USB drive mode while Android is running.** The PC and Android would write to the same storage and could destroy it.
+By hand: download `Android10-PW5.zip` from [releases](../../releases) and follow `GUIDE.md` inside (also [here](ten/GUIDE.md)).
+
+**Never enable USB drive mode while Android is running.**
 
 ## Build
 
-Needs Linux and a lot of disk space for the Android source. These are the steps used here, not tried yet from a fresh clone. `ten/build.sh` expects build libraries that this PC keeps in `oreo/host/root`; install the usual AOSP build packages instead.
+Requires Linux and significant disk space for the AOSP tree. Untested from a fresh clone; `ten/build.sh` expects host build libs in `oreo/host/root`, so install standard AOSP build packages instead.
 
 ```sh
 ./fetch_tools.sh && ./fetch_tools.sh kernel
 cd ten
-./fetch_source.sh          # Android source, into ten/src
+./fetch_source.sh          # AOSP source -> ten/src
 for f in native/*.c; do ../tools/gcc-arm-8.3/bin/arm-linux-gnueabihf-gcc -O2 -static -o "${f%.c}" "$f" -lpthread; done
 make -C ../oreo/bridge
 python3 exit-app/build.py
-./build.sh                 # applies apply_patches.py, then builds
+./build.sh                 # runs apply_patches.py, then builds
 ./build_image.sh           # dist/android10-pw5.ext4
-./package.sh               # ../android10, ready for the Kindle
+./package.sh               # ../android10
 ./release.sh               # ../release/Android10-PW5.zip
+./make_update.sh           # ../release/Android10-PW5-update.tar.gz
 ```
 
-## What is here
+## Layout
 
-| Path | Purpose |
+| Path | Description |
 |---|---|
-| `ten/apply_patches.py`, `ten/java/` | changes to Google's source |
-| `ten/native/renderengine/` | SurfaceFlinger drawing on the CPU; the Kindle has no GPU |
-| `ten/native/` | small stand-ins for Android's init and DNS, and the touch guard |
-| `ten/device/pw5/` | the Kindle as an Android device: packages, settings, boot logo |
-| `ten/scripts/` | Android's boot script |
-| `ten/kindle/` | start, stop, APK install, library launcher, KUAL menu |
-| `ten/exit-app/` | the Exit to Kindle app |
-| `ten/qemu/`, `ten/ui/`, `ten/uitest/` | boot tests in an emulator, hidden or in a window |
-| `ten/PLAN.md` | how it works, what was removed and why, what is next |
-| `modules/bpf_pw5/`, `modules/ion_pw5/` | BPF and ION for the Kindle's kernel. Tested in an emulator only; the image does not use them |
-| `oreo/bridge/` | copies Android's screen to the E Ink panel, shared with Android 8.1 |
+| `ten/apply_patches.py`, `ten/java/` | AOSP patches |
+| `ten/native/renderengine/` | CPU renderer for SurfaceFlinger (no GPU) |
+| `ten/native/` | Init/DNS stubs and touch guard |
+| `ten/device/pw5/` | Device config, packages, settings, boot logo |
+| `ten/scripts/` | Chroot boot script |
+| `ten/kindle/` | Start/stop, APK install, launcher, KUAL menu |
+| `ten/exit-app/` | Exit to Kindle app |
+| `ten/qemu/`, `ten/ui/`, `ten/uitest/` | QEMU boot/UI tests |
+| `installer/` | Androink, the start menu and installer |
+| `kdc/` | kindle-kdc by LamEnder (MIT), the fast black and white mode |
+| `ten/PLAN.md` | Architecture notes, stripped services, status |
+| `modules/bpf_pw5/`, `modules/ion_pw5/` | Optional BPF/ION modules (QEMU-tested only, unused by image) |
+| `oreo/bridge/` | E Ink display bridge (shared with Android 8.1) |
 
-The other folders belong to the Android 5.1 and 8.1 builds and are kept because some of their files are used here.
+Other directories belong to the 5.1 and 8.1 builds and are kept for shared files.
 
 ## Licence
 
-Code here is GPL-2.0 (`LICENSE`). Android keeps its own licences, see `ten/NOTICE.txt`.
+GPL-2.0 (`LICENSE`). Android keeps its own licences (see `ten/NOTICE.txt`).

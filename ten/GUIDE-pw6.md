@@ -1,63 +1,55 @@
-# Android 10 for Kindle Paperwhite 6: test build
+# Android 10 for Kindle Paperwhite 6 (test build)
 
-Android 10 (AOSP, not Go) that runs beside the Kindle's own system. You start it from the library, and **Exit to Kindle** brings you back. **This image has never been started on a Paperwhite 6.** It is a test build: something will probably not work, and the logs are what is needed. You use it at your own risk.
+Untested Android 10 (AOSP, not Go) chroot build for the **Kindle Paperwhite 6**. It has never been booted on real PW6 hardware — expect issues and send back logs.
 
-## Check first
+## Requirements
 
-- **Kindle Paperwhite 6 only** (12th generation, 2024), firmware **5.19.6**, kernel `5.15.41-lab126`. It stops by itself on another kernel.
-- The Kindle must be **jailbroken**, and able to run `.sh` files from the library (`sh_integration`) or have **KUAL**.
-- **1.8 GB free** on the Kindle.
-- Have a way to recover your Kindle, and preferably SSH.
+- **Kindle Paperwhite 6** (12th gen, 2024), firmware **5.19.6**, kernel `5.15.41-lab126` (refuses to start on other kernels).
+- Jailbreak with `sh_integration` or **KUAL**.
+- **1.7 GB free** space.
+- Recovery method and SSH recommended.
 
 ## Install
 
-1. **Remove any earlier `android10` folder from the Kindle first**, then unzip `Android10-PW6.zip` on your PC.
-2. Connect the Kindle by USB. Copy these three folders to the top level of the Kindle drive. If asked, choose **merge**, not replace:
-   - `android10`
-   - `documents`
-   - `extensions` (only needed for KUAL)
-3. Wait until copying is finished, **eject the Kindle**, and unplug it.
-4. Tap **Android10** in the library, or use KUAL.
+1. Delete any earlier `android10` folder on the Kindle first.
+2. Unzip `Android10-PW6.zip`.
+3. Copy `android10`, `documents`, and (optionally, for KUAL) `extensions` to the top level of the Kindle drive, choosing **merge** if prompted.
+4. Eject and unplug the Kindle.
+5. Tap **Android10** in the library (or launch from KUAL).
 
-Starting takes one to two minutes. If nothing happens for 15 minutes, the Kindle comes back by itself.
+Boot takes 1–2 minutes. If it fails to start within 15 minutes, the Kindle returns automatically.
 
-## The one rule
+**Never enable USB drive mode while Android is running** — concurrent writes corrupt the image. The start script blocks drive mode until Android exits cleanly; if it freezes, reboot before connecting to a PC.
 
-**Never use USB drive mode while Android is running.** The PC and Android would write to the same storage and could destroy it. The start script blocks drive mode until Android has closed. If Android freezes, restart the Kindle before you connect it to a PC.
+## Usage
 
-## Everyday use
+- **Exit:** open **Exit to Kindle**, tap **EXIT**, wait 1–2 minutes.
+- **APKs:** copy 32-bit ARM (`armeabi-v7a`) `.apk` files into `android10/apks`; they install on next boot. No microG or Google apps.
+- **Wi-Fi:** connect on the Kindle first; Android shares it as **Kindle Wi-Fi**.
+- **Timeouts:** edit `android10/debug.conf`.
 
-| You want to | Do this |
-|---|---|
-| Go back to the Kindle | Open **Exit to Kindle**, tap **EXIT**, wait a minute or two for the Kindle's home screen |
-| Install apps | Put `.apk` files in `android10/apks` on the Kindle; they install at the next start |
-| Use Wi-Fi | Connect on the Kindle first; Android shares it as "Kindle Wi-Fi" |
-| Change the time limits | Edit `android10/debug.conf` |
+## Logs to send back
 
-Apps must be 32-bit ARM (`armeabi-v7a`). There is no microG and no Google app.
+Send `android10/logs/` and `android10/start.log` whether it works or fails. If Android froze, reboot before connecting to a PC.
 
-## Send back after the test
+## Not working
 
-The folder `android10/logs` and the file `android10/start.log`, also when it worked. Restart the Kindle before you connect it to a PC if Android froze.
+Sound, Bluetooth, GPU. Android's Wi-Fi toggle and "Add network" do nothing. Video is slow.
 
-## What does not work
+## Troubleshooting
 
-Sound, Bluetooth and the GPU. Android's Wi-Fi switch and "Add network" do nothing. Video is slow.
+- **Fails to start:** Kindle returns automatically after 15 minutes; check `android10/start.log`.
+- **Touch stops:** don't touch the screen for ~15 seconds; the touch guard resets the chip.
+- **Frozen:** hold the power button to reboot (Android does not auto-start).
+- **SSH stop:** `RESTORE_UI=1 /mnt/us/android10/stop_android.sh`
+- **Logs:** `android10/logs/` (previous run in `android10/logs.old/`).
 
-## If something goes wrong
+## Remove
 
-- **Android does not start:** after 15 minutes the Kindle comes back by itself. Read `android10/start.log`.
-- **Touch stops:** keep your fingers off the screen for about 15 seconds. The touch chip sometimes reports a finger that is not there; a small guard then resets it.
-- **Stuck:** hold the power button until the Kindle restarts. Android does not start by itself.
-- **Over SSH:** `RESTORE_UI=1 /mnt/us/android10/stop_android.sh`
-- **Logs:** `android10/logs`, and `android10/logs.old` for the run before.
+Exit Android, then delete `android10`, `documents/Android10.sh`, and `extensions/android10`.
 
-## Remove it
+## Notes
 
-Exit Android, then delete `android10`, `documents/Android10.sh` and `extensions/android10`. Nothing was changed in the Kindle's own system.
-
-## Good to know
-
-- Signed with Android's public test keys. Do not keep important accounts or passwords in it.
-- Copying a new `android10-pw6.ext4` over the old one erases your Android apps and data.
-- `SHA256SUMS` in `android10` lets you check that the files copied correctly.
+- Signed with Android's public test keys — don't store sensitive accounts or passwords in it.
+- Overwriting `android10-pw6.ext4` wipes your Android apps and data.
+- `SHA256SUMS` is in `android10/` to verify copied files.

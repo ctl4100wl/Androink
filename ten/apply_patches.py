@@ -417,7 +417,7 @@ static int init_poll(void) {
     struct epoll_event epev;
 
     memset(&its, 0, sizeof(its));
-    its.it_value.tv_nsec = its.it_interval.tv_nsec = 250 * 1000 * 1000;
+    its.it_value.tv_nsec = its.it_interval.tv_nsec = 500 * 1000 * 1000;
     poll_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     if (poll_fd < 0 || timerfd_settime(poll_fd, 0, &its, NULL) < 0)
         return -1;

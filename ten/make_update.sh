@@ -23,6 +23,9 @@ export T O
 # the same owners as in build_image.sh
 fakeroot sh -ec 'chown -hR 0:0 "$T"; chown -R 0:2000 "$T/root/system/bin" "$T/root/system/xbin" "$T/root/system/vendor/bin"
     tar --numeric-owner --sort=name -C "$T" -cf - info SUMS kindle documents extensions root | gzip -9n > "$O"'
-if grep -rlaF -e "$(id -un)" -e "$(hostname)" "$T"; then echo "private data found"; exit 1; fi
+# The public address of the project holds the account's name; nothing else may
+for f in $(grep -rlaF -e "$(id -un)" -e "$(hostname)" "$T"); do
+    if sed -E 's#(github|raw\.githubusercontent)\.com/ctl4100wl/[Aa]ndroink##g' "$f" | grep -qaF -e "$(id -un)" -e "$(hostname)"; then echo "private data found: $f"; exit 1; fi
+done
 (cd "$P/release" && sha256sum "$(basename "$O")" > "$O.sha256"); cat "$T/info"; ls -la "$O"
 rm -rf -- "${T:?}"
