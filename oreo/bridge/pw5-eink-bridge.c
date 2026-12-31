@@ -124,6 +124,7 @@ struct mxcfb_update_marker_data {
 #define MAX_TX 64
 #define MAX_TY 80
 #define TICK_MS 30
+#define BLANK_MS 30000                  /* at the start, a screen of one colour is not shown for this long */
 #define SETTLE_MS 70        /* the app is done when nothing changed for this long... */
 #define HOLD_MS 220         /* ...but never hold a change back longer than this */
 #define SAMPLE_TICKS 4      /* without a page flip, sample some rows every this many ticks */
@@ -1045,6 +1046,7 @@ int main(int argc, char **argv)
 	}
 
 	const struct rect screen = { 0, 0, W, H };
+	const int64_t t_begin = now_ms();
 	int first = 1, torn = 0, ticks = 0, phase = 0;
 	uint32_t seen = 0;
 	int64_t t_first = 0, t_last = 0;    /* oldest change not drawn yet, newest change */
@@ -1182,6 +1184,16 @@ int main(int argc, char **argv)
 				t_last = now_ms();
 				if (t_first == 0)
 					t_first = t_last;
+			}
+		}
+		/* Android's screen is empty until the boot logo is there. Leave the panel alone so long. */
+		if (first && vid.now - t_begin < BLANK_MS && memcmp(g_want, g_want + 1, (size_t)W - 1) == 0) {
+			int y = 1;
+			while (y < H && memcmp(g_want, g_want + (size_t)y * g_dstride, (size_t)W) == 0)
+				y++;
+			if (y == H) {
+				usleep(150000);
+				continue;
 			}
 		}
 		if (first) {

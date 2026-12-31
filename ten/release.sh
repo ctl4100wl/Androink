@@ -24,5 +24,5 @@ for f in $(grep -rlaF -e "$(id -un)" -e "$(hostname)" "$T"); do
     if sed -E 's#(github|raw\.githubusercontent)\.com/[a-z0-9]+/[Aa]ndroink##g' "$f" | grep -qaF -e "$(id -un)" -e "$(hostname)"; then echo "private data found: $f"; exit 1; fi
 done
 if find "$T" -name '*.pem' -o -name '*.pk8' -o -name '.git' | grep .; then echo "keys found"; exit 1; fi
-(cd "$T" && 7z a -tzip -mx=7 -bso0 -bsp0 "$Z" .)
+(cd "$T" && 7z a -tzip -mx=5 -bso0 -bsp0 "$Z" .)
 (cd "$P/release" && sha256sum "$(basename "$Z")" > "$(basename "$Z").sha256")

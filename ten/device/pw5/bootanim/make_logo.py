@@ -24,6 +24,10 @@ def png(p, n):
     return w, h, rows
 w, h, rows = png(D + '/../../../art/logo.png', 3)
 grey = [min(15, (r[k*3] * 299 + r[k*3+1] * 587 + r[k*3+2] * 114 + 8500) // 17000) for r in rows for k in range(w)]
+# the green is not even in the picture: make it one grey, or the panel shows its blocks
+for i, v in enumerate(grey):
+    r, g, b = rows[i // w][i % w * 3 : i % w * 3 + 3]
+    if 4 <= v <= 9 and g - max(r, b) > 50: grey[i] = 7
 rle = []
 for v in grey:
     if rle and rle[-1] == v and rle[-2] < 255: rle[-2] += 1

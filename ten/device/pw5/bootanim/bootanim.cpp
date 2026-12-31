@@ -84,7 +84,7 @@ int main() {
         .apply();
 
     // Android does not tell how far it is. The Kindle's bar does not know either: it adds 2% every 0.9 seconds
-    // and waits at 94%. Android needs about the same time, so this one does that too, and fills up when it is ready.
+    // and waits at 94%. This one does the same, at the pace of Android (a bit over a minute), and fills up when it is ready.
     const nsecs_t start = systemTime();
     char v[PROPERTY_VALUE_MAX];
     int waited = 0, shown = 0;
@@ -93,7 +93,7 @@ int main() {
         property_get("service.bootanim.exit", v, "0");
         // SurfaceFlinger sets the property back to 0 when it starts, but it may be late with that
         if (atoi(v) && ++waited > 1) break;
-        int percent = std::min<int64_t>(94, (systemTime() - start) / 900000000 * 2);
+        int percent = std::min<int64_t>(94, (systemTime() - start) / 1300000000 * 2);
         if (percent != shown && !drawBar(sb, shown = percent)) return 0;
     }
     drawBar(sb, 100);
