@@ -9,6 +9,8 @@ Runs on a real Paperwhite 5 with kernel `4.9.77-lab126` (the kernel modules matc
 **Works:** touch, an e-ink home screen, Settings, installing apps, Kindle Wi-Fi, web pages, KOReader.
 **Doesn't work:** sound, Bluetooth, GPU, microG. Video is slow.
 
+<p align="center"><img src="docs/screenshots.png" alt="Androink 0.3.2 on a Paperwhite 5: lock screen, home, quick settings, recent apps, settings, clock, Via, keyboard, KOReader and NewPipe"></p>
+
 ## Install
 
 The easy way is [Androink](installer/README.md): one file that installs, starts and updates Android on the Kindle. Get `Androink.sh` from [releases](../../releases).
