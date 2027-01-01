@@ -80,7 +80,7 @@ jobs:
 
       - name: Build the small programs
         run: |
-          for f in ten/native/*.c; do tools/gcc-arm-8.3/bin/arm-linux-gnueabihf-gcc -O2 -static -o "${f%.c}" "$f" -lpthread; done
+          for f in ten/native/*.c; do tools/gcc-arm-8.3/bin/arm-linux-gnueabihf-gcc -O2 -static -s -o "${f%.c}" "$f" -lpthread; done
           make -C oreo/bridge
           python3 ten/exit-app/build.py
 
@@ -122,7 +122,7 @@ jobs:
         run: |
           # Stop in time to save the compiled files: the next run then goes on much faster
           left=$(( 325 * 60 - ($(date +%s) - START) ))
-          rc=0; JOBS=$(( $(nproc) + 1 )) timeout -s INT -k 120 "$left" ten/build.sh > build.log 2>&1 &
+          rc=0; JOBS=$(( $(nproc) + 1 )) timeout -s INT -k 120 "$left" ten/build.sh -k0 systemimage > build.log 2>&1 &
           p=$!
           while kill -0 $p 2>/dev/null; do sleep 60; tail -c 300 build.log | tr '\r' '\n' | tail -1; done
           wait $p || rc=$?

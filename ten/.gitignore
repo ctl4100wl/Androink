@@ -30,3 +30,5 @@ __pycache__/
 /uitest/view
 !/art/cover.png
 !/art/logo.png
+# the launcher needs its icons: without them the build stops
+!/device/**/*.png
